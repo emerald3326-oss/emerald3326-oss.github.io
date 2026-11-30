@@ -181,7 +181,7 @@ const CONFIG = {
   evalEnd:   '2026-12-04',
   /* 사전 의제 설문 기간 (학교평가 설문과 동일) */
   agendaStart: '2026-11-17',
-  agendaEnd:   '2026-11-27',
+  agendaEnd:   '2026-12-04',
 
   forum: {
     date:'2026-12-16', start:'14:30', end:'16:30',
@@ -291,7 +291,7 @@ document.querySelectorAll('#evalRoles button').forEach(b=>b.onclick=()=>{
 });
 function renderEval(){
   const f=$('#evalForm'); f.hidden=false;
-  if(evalSt!=='open'){ f.innerHTML=`<div class="note">${evalSt==='wait'?'아직 설문 기간이 아닙니다.':'설문이 마감되었습니다.'}</div>`; return; }
+  if(evalSt!=='open'){ f.innerHTML=`<div class="note">${evalSt==='wait'?'아직 설문 기간이 아닙니다.':'🌳 학교평가 설문이 마감되었습니다. 참여해 주신 모든 분께 감사드립니다. 분석 결과는 학교 누리집과 e알리미로 안내드리겠습니다.'}</div>`; return; }
   if(store.get('eval-done-'+role)) f.innerHTML=`<div class="note">이 기기에서 이미 ${role} 설문에 응답하셨습니다. 중복 응답을 막기 위해 다시 제출하려면 아래 버튼을 눌러 주세요.<br><button type="button" class="btn ghost" id="again" style="margin-top:8px">다시 응답하기</button></div>`,
     $('#again').onclick=()=>{store.set('eval-done-'+role,'');renderEval()};
   else f.innerHTML = `
@@ -323,7 +323,7 @@ $('#evalForm').addEventListener('submit', async e=>{
 (function(){
   const st=state([CONFIG.agendaStart,CONFIG.agendaEnd]); const box=$('#agendaBox');
   const head=`<p class="lead"><span class="badge ${st}">${{wait:'시작 전',open:'진행 중',end:'마감'}[st]}</span> ${fmt(CONFIG.agendaStart)} ~ ${fmt(CONFIG.agendaEnd)} · 약 3분</p>`;
-  if(st!=='open'){ box.innerHTML=head+`<div class="note">${st==='wait'?'사전 의제 설문은 '+fmt(CONFIG.agendaStart)+'부터 참여할 수 있습니다.':'사전 의제 설문이 마감되었습니다.'}</div>`; return; }
+  if(st!=='open'){ box.innerHTML=head+`<div class="note">${st==='wait'?'사전 의제 설문은 '+fmt(CONFIG.agendaStart)+'부터 참여할 수 있습니다.':'🌳 사전 의제 설문 및 참여 신청이 마감되었습니다. 참여해 주셔서 감사합니다. 대토론회에서 뵙겠습니다. 문의는 아래 담당자에게 해 주세요.'}</div>`; return; }
   box.innerHTML=head+`<form id="agendaForm" novalidate>
     <div class="q"><p><b>참여 구분</b></p><div class="choice">${ROLES.map(r=>`<label><input type="radio" name="arole" value="${r[0]}">${r[1]} ${r[0]}</label>`).join('')}</div></div>
     <div class="q"><p><b>이름</b> <small style="color:var(--sub)">(참가 확인과 모둠 편성에만 사용합니다)</small></p>
