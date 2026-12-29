@@ -184,11 +184,17 @@ function view(h) {
 // 현재가가 목표가 이상이면 'target', 손절가 이하면 'stop'
 const reached = h => h.price === null ? '' : h.target && h.price >= h.target ? 'target' : h.stop && h.price <= h.stop ? 'stop' : '';
 
+// 그 가격에 전량 팔 때의 손익 (수수료·세금 제외)
+function expected(h, price) {
+  const v = (price - h.buy) * h.qty;
+  return `<span class="${sign(v)}">(${v < 0 ? '예상 손해' : '예상 수익'} ${plus(v)}${money(v, h.currency)})</span>`;
+}
+
 function drawAlerts(data) {
   $('#alerts').innerHTML = data.filter(reached).map(h => {
     const hit = reached(h);
     return `<div class="card hit ${hit}"><b>${hit === 'target' ? '🎯 목표가 도달' : '⚠️ 손절가 도달'}: ${esc(h.name)}</b>
-      <div class="sub">현재가 ${money(h.price, h.currency)} · ${hit === 'target' ? '목표가 ' + money(h.target, h.currency) : '손절가 ' + money(h.stop, h.currency)}</div></div>`;
+      <div class="sub">현재가 ${money(h.price, h.currency)} · ${hit === 'target' ? '목표가 ' + money(h.target, h.currency) + ' ' + expected(h, h.target) : '손절가 ' + money(h.stop, h.currency) + ' ' + expected(h, h.stop)}</div></div>`;
   }).join('');
 }
 
@@ -211,7 +217,7 @@ function drawHoldings() {
       <div><span class="sub">구매가</span><b>${money(h.buy, h.currency)}</b></div>
       <div><span class="sub">현재가${h.manual ? ' (직접)' : ''}</span><b>${money(h.price, h.currency)}</b></div>
       <div class="${sign(h.profit)}"><span class="sub">현재수익</span><b>${plus(h.profit)}${money(h.profit, h.currency)}</b>${h.rate === null ? '' : plus(h.rate) + h.rate.toFixed(2) + '%'}</div>
-    </div>${h.target || h.stop ? `<div class="sub">${h.target ? '목표가 ' + money(h.target, h.currency) : ''}${h.target && h.stop ? ' · ' : ''}${h.stop ? '손절가 ' + money(h.stop, h.currency) : ''}</div>` : ''}</div>`).join('');
+    </div>${h.target || h.stop ? `<div class="sub">${h.target ? '<div>목표가 ' + money(h.target, h.currency) + ' ' + expected(h, h.target) + '</div>' : ''}${h.stop ? '<div>손절가 ' + money(h.stop, h.currency) + ' ' + expected(h, h.stop) + '</div>' : ''}</div>` : ''}</div>`).join('');
 }
 
 /* 종목명 → 시장·종목코드 (네이버 증권 검색) */
