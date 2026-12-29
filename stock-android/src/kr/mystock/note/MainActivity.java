@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
         URL url = new URL(address);
         String host = url.getHost();
         if (!url.getProtocol().equals("https")
-                || !(host.equals("query1.finance.yahoo.com") || host.equals("news.google.com"))) {
+                || !(host.equals("query1.finance.yahoo.com") || host.equals("news.google.com") || host.equals("ac.stock.naver.com"))) {
             throw new SecurityException("허용되지 않은 주소");
         }
         HttpURLConnection c = (HttpURLConnection) url.openConnection();

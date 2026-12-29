@@ -49,16 +49,12 @@
     <form id="form" class="card">
       <b id="formTitle">종목 추가</b>
       <div class="grid">
-        <input name="name" placeholder="보유주식명" required maxlength="40">
-        <select name="market">
-          <option value="KRX">코스피</option><option value="KOSDAQ">코스닥</option>
-          <option value="US">미국</option>
-        </select>
-        <input name="code" placeholder="종목코드 (005930, AAPL)" required>
+        <input name="name" placeholder="보유주식명 (예: 삼성전자, 애플)" required maxlength="40" autocomplete="off">
         <input name="qty" type="number" step="any" min="0" placeholder="보유수" required>
         <input name="buy" type="number" step="any" min="0" placeholder="구매가(1주)" required>
         <input name="manual" type="number" step="any" min="0" placeholder="현재가 직접입력(선택)">
       </div>
+      <div id="picks"></div>
       <p><button type="submit">저장</button> <button type="reset" class="ghost">취소</button></p>
       <div class="sub">현재가는 야후 파이낸스 시세(지연될 수 있음)이며, 직접 입력하면 그 값이 우선합니다.</div>
     </form>
@@ -139,6 +135,59 @@ function drawHoldings() {
       <div><span class="sub">현재가${h.manual ? ' (직접)' : ''}</span><b>${money(h.price, h.currency)}</b></div>
       <div class="${sign(h.profit)}"><span class="sub">현재수익</span><b>${plus(h.profit)}${money(h.profit, h.currency)}</b>${h.rate === null ? '' : plus(h.rate) + h.rate.toFixed(2) + '%'}</div>
     </div></div>`).join('');
+}
+
+/* 종목명 → 시장·종목코드 (네이버 증권 검색) */
+let picked = null, timer = null;
+const norm = s => s.replace(/\s+/g, '').toUpperCase();
+const label = m => m === 'US' ? '미국' : m === 'KRX' ? '코스피' : '코스닥';
+
+async function search(q) {
+  const j = JSON.parse(await get('https://ac.stock.naver.com/ac?target=stock,etf&q=' + encodeURIComponent(q)));
+  return j.items.map(x => {
+    const market = x.typeCode === 'KOSPI' ? 'KRX' : x.typeCode === 'KOSDAQ' ? 'KOSDAQ' : x.nationCode === 'USA' ? 'US' : null;
+    return market && { name: x.name.slice(0, 40), market, code: market === 'US' ? x.code.replace(/[. ]/g, '-') : x.code };
+  }).filter(Boolean).slice(0, 6);
+}
+
+function showPicks(list) {
+  $('#picks').innerHTML = list.map((x, i) => `<p style="margin:6px 0"><button type="button" class="ghost" data-pick="${i}" style="width:100%;text-align:left">
+    ${esc(x.name)} <span class="sub">${label(x.market)} ${esc(x.code)}</span></button></p>`).join('');
+  $('#picks').onclick = e => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    picked = list[b.dataset.pick];
+    $('#form').elements.name.value = picked.name;
+    $('#picks').innerHTML = `<div class="sub">선택됨: ${label(picked.market)} ${esc(picked.code)}</div>`;
+  };
+}
+
+$('#form').elements.name.oninput = e => {
+  const q = e.target.value.trim();
+  picked = null;
+  clearTimeout(timer);
+  $('#picks').innerHTML = '';
+  if (!q) return;
+  timer = setTimeout(async () => {
+    try {
+      const list = await search(q);
+      if (e.target.value.trim() === q && !picked) showPicks(list);
+    } catch (err) { $('#picks').innerHTML = '<div class="sub">종목 검색에 실패했습니다. 인터넷 연결을 확인하세요.</div>'; }
+  }, 300);
+};
+
+// 저장할 때 사용할 종목: 고른 것 → 수정 중인 기존 종목 → 이름이 똑같은 검색 결과
+async function resolve(name) {
+  clearTimeout(timer);
+  if (picked && picked.name === name) return picked;
+  const old = holdings.find(x => x.id === editing);
+  if (old && old.name === name) return old;
+  if (!name) throw new Error('종목명을 입력하세요.');
+  const list = await search(name);
+  const same = list.find(x => norm(x.name) === norm(name) || x.code === norm(name));
+  if (same) return same;
+  showPicks(list);
+  throw new Error(list.length ? '아래 목록에서 종목을 골라 주세요.' : '종목을 찾지 못했습니다. 이름을 확인해 주세요.');
 }
 
 async function refreshPrices() {
@@ -226,8 +275,9 @@ $('#list').onclick = e => {
   }
   const f = $('#form');
   editing = h.id;
+  picked = null; $('#picks').innerHTML = '';
   $('#formTitle').textContent = '종목 수정';
-  for (const k of ['name', 'market', 'code', 'qty', 'buy']) f.elements[k].value = h[k];
+  for (const k of ['name', 'qty', 'buy']) f.elements[k].value = h[k];
   f.elements.manual.value = h.manual || '';
   f.scrollIntoView({ behavior:'smooth' });
 };
@@ -244,12 +294,14 @@ function clean(v) {
   return h;
 }
 
-$('#form').onreset = () => { editing = ''; $('#formTitle').textContent = '종목 추가'; };
+$('#form').onreset = () => { editing = ''; picked = null; clearTimeout(timer); $('#picks').innerHTML = ''; $('#formTitle').textContent = '종목 추가'; };
 $('#form').onsubmit = e => {
   e.preventDefault();
   const f = e.target;
   run(e.submitter, async () => {
-    const h = clean({ ...Object.fromEntries(new FormData(f)), id: editing });
+    const v = Object.fromEntries(new FormData(f));
+    const found = await resolve(v.name.trim());
+    const h = clean({ ...v, name: found.name, market: found.market, code: found.code, id: editing });
     const i = holdings.findIndex(x => x.id === h.id);
     if (i < 0) holdings.push(h); else holdings[i] = h;
     save('holdings', holdings); drawHoldings(); f.reset();

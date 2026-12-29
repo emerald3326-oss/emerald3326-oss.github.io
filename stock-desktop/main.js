@@ -1,6 +1,6 @@
 const { app, BrowserWindow, Menu, clipboard, ipcMain, net, shell } = require('electron');
 const path = require('path');
-const ALLOWED = ['query1.finance.yahoo.com', 'news.google.com'];
+const ALLOWED = ['query1.finance.yahoo.com', 'news.google.com', 'ac.stock.naver.com'];
 const open = url => { if (/^https:\/\//.test(url)) shell.openExternal(url); };
 
 ipcMain.on('get', async (event, id, address) => {
