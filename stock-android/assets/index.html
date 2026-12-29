@@ -29,6 +29,7 @@
   td { white-space:nowrap; }
   #daily, #weights { overflow-x:auto; }
   @media (max-width:420px) { table { font-size:12px; } }
+  .hit { border:2px solid var(--up); } .hit.stop { border-color:var(--down); }
   .big { font-size:28px; font-weight:700; display:block; }
   table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
   th, td { padding:5px 4px; border-bottom:1px solid var(--line); text-align:right; }
@@ -54,6 +55,7 @@
 </header>
 <main>
   <div id="msg" role="status"></div>
+  <div id="alerts" role="status"></div>
 
   <section id="hold">
     <div id="total" class="card"></div>
@@ -66,6 +68,8 @@
         <input name="qty" type="number" step="any" min="0" placeholder="보유수" required>
         <input name="buy" type="number" step="any" min="0" placeholder="구매가(1주)" required>
         <input name="manual" type="number" step="any" min="0" placeholder="현재가 직접입력(선택)">
+        <input name="target" type="number" step="any" min="0" placeholder="목표가(선택)">
+        <input name="stop" type="number" step="any" min="0" placeholder="손절가(선택)">
       </div>
       <div id="picks"></div>
       <p><button type="submit">저장</button> <button type="reset" class="ghost">취소</button></p>
@@ -80,6 +84,8 @@
 
   <section id="news" hidden>
     <div class="row card"><span id="newsAt" class="sub"></span><button id="refresh">지금 새로고침</button></div>
+    <p id="newsKind"><button type="button" class="ghost" data-kind="company">내 종목</button> <button type="button" class="ghost" data-kind="industry">관련 산업</button> <button type="button" class="ghost" data-kind="economy">경제 주요</button></p>
+    <details id="keywords" class="card" hidden><summary>산업 검색어 바꾸기</summary><form id="kwForm"></form></details>
     <div id="newsList"></div>
   </section>
 
@@ -135,7 +141,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
-let prev = load('prev', {}), fx = load('fx', 0), history = load('history', {}), days = 30, sales = load('sales', []);
+let prev = load('prev', {}), fx = load('fx', 0), history = load('history', {}), days = 30, sales = load('sales', []), industries = load('industries', {}), kind = 'company';
 let holdings = load('holdings', []), prices = load('prices', {}), news = load('news', { at: null, items: [] }), editing = '';
 
 /* 인터넷 요청은 안드로이드 코드가 대신 한다 */
@@ -159,6 +165,17 @@ function view(h) {
     rate: price === null ? null : (price / h.buy - 1) * 100 };
 }
 
+// 현재가가 목표가 이상이면 'target', 손절가 이하면 'stop'
+const reached = h => h.price === null ? '' : h.target && h.price >= h.target ? 'target' : h.stop && h.price <= h.stop ? 'stop' : '';
+
+function drawAlerts(data) {
+  $('#alerts').innerHTML = data.filter(reached).map(h => {
+    const hit = reached(h);
+    return `<div class="card hit ${hit}"><b>${hit === 'target' ? '🎯 목표가 도달' : '⚠️ 손절가 도달'}: ${esc(h.name)}</b>
+      <div class="sub">현재가 ${money(h.price, h.currency)} · ${hit === 'target' ? '목표가 ' + money(h.target, h.currency) : '손절가 ' + money(h.stop, h.currency)}</div></div>`;
+  }).join('');
+}
+
 function drawHoldings() {
   const data = holdings.map(view);
   $('#held').innerHTML = data.map(h => `<option value="${esc(h.name)}">`).join('');
@@ -169,7 +186,8 @@ function drawHoldings() {
     return `<div class="row"><span>${cur === 'KRW' ? '국내' : '해외'} 평가금액 <b>${money(cost + profit, cur)}</b></span>
       <span class="${sign(profit)}">${plus(profit)}${money(profit, cur)} (${plus(profit)}${(profit / cost * 100).toFixed(2)}%)</span></div>`;
   }).join('') || '<span class="sub">아래에서 보유 종목을 추가하세요.</span>';
-  $('#list').innerHTML = data.map(h => `<div class="card">
+  drawAlerts(data);
+  $('#list').innerHTML = data.map(h => `<div class="card ${reached(h) ? 'hit ' + reached(h) : ''}">
     <div class="row"><span><b>${esc(h.name)}</b> <span class="sub">${h.market === 'US' ? '미국' : h.market === 'KRX' ? '코스피' : '코스닥'} ${esc(h.code)}</span></span>
       <span><button class="ghost" data-sell="${esc(h.id)}">매도</button> <button class="ghost" data-edit="${esc(h.id)}">수정</button> <button class="ghost" data-del="${esc(h.id)}">삭제</button></span></div>
     <div class="nums">
@@ -177,7 +195,7 @@ function drawHoldings() {
       <div><span class="sub">구매가</span><b>${money(h.buy, h.currency)}</b></div>
       <div><span class="sub">현재가${h.manual ? ' (직접)' : ''}</span><b>${money(h.price, h.currency)}</b></div>
       <div class="${sign(h.profit)}"><span class="sub">현재수익</span><b>${plus(h.profit)}${money(h.profit, h.currency)}</b>${h.rate === null ? '' : plus(h.rate) + h.rate.toFixed(2) + '%'}</div>
-    </div></div>`).join('');
+    </div>${h.target || h.stop ? `<div class="sub">${h.target ? '목표가 ' + money(h.target, h.currency) : ''}${h.target && h.stop ? ' · ' : ''}${h.stop ? '손절가 ' + money(h.stop, h.currency) : ''}</div>` : ''}</div>`).join('');
 }
 
 /* 종목명 → 시장·종목코드 (네이버 증권 검색) */
@@ -437,41 +455,96 @@ $('#sales').onclick = e => {
   afterTrade();
 };
 
+/* ---------- 뉴스 ---------- */
+
+// 야후의 영어 업종명 → 한글 검색어
+const INDUSTRY = {
+  'Semiconductors':'반도체', 'Semiconductor Equipment & Materials':'반도체 장비', 'Consumer Electronics':'스마트폰 가전',
+  'Electrical Equipment & Parts':'2차전지', 'Internet Content & Information':'인터넷 플랫폼', 'Auto Manufacturers':'자동차 산업',
+  'Auto Parts':'자동차 부품', 'Biotechnology':'바이오 산업', 'Drug Manufacturers - General':'제약 산업',
+  'Drug Manufacturers - Specialty & Generic':'제약 산업', 'Banks - Regional':'은행 업계', 'Banks - Diversified':'은행 업계',
+  'Insurance - Life':'보험 업계', 'Insurance - Diversified':'보험 업계', 'Capital Markets':'증권 업계', 'Steel':'철강 산업',
+  'Chemicals':'화학 산업', 'Specialty Chemicals':'화학 소재', 'Aerospace & Defense':'방위산업', 'Marine Shipping':'해운업',
+  'Airlines':'항공업계', 'Engineering & Construction':'건설업계', 'Software - Infrastructure':'소프트웨어 산업',
+  'Software - Application':'소프트웨어 산업', 'Electronic Gaming & Multimedia':'게임 산업', 'Entertainment':'엔터테인먼트 산업',
+  'Telecom Services':'통신업계', 'Oil & Gas Refining & Marketing':'정유업계', 'Oil & Gas Integrated':'국제유가 석유업계'
+};
+const SECTOR = { 'Technology':'IT 산업', 'Financial Services':'금융업계', 'Healthcare':'헬스케어 산업', 'Industrials':'산업재 업계',
+  'Consumer Cyclical':'소비 경기', 'Consumer Defensive':'유통 식품업계', 'Energy':'에너지 산업', 'Basic Materials':'원자재 시장',
+  'Communication Services':'미디어 통신업계', 'Utilities':'전력 산업', 'Real Estate':'부동산 시장' };
+// 업종 분류만으로는 어긋나는 종목
+const FIXED = { '005930.KS':'반도체', '005935.KS':'반도체' };
+
+async function lookupIndustry(h) {
+  const key = symbol(h);
+  if (industries[key] !== undefined) return;
+  if (FIXED[key]) { industries[key] = FIXED[key]; return; }
+  try {
+    const j = JSON.parse(await get('https://query1.finance.yahoo.com/v1/finance/search?quotesCount=5&newsCount=0&q=' + encodeURIComponent(key)));
+    const q = j.quotes.find(x => x.symbol === key) || {};
+    industries[key] = INDUSTRY[q.industry] || SECTOR[q.sector] || '';
+  } catch (e) { /* 다음 새로고침 때 다시 시도 */ }
+}
+
+const feed = path => 'https://news.google.com/rss/' + path + 'hl=ko&gl=KR&ceid=KR:ko';
+const searchFeed = q => feed('search?q=' + encodeURIComponent(q + ' when:2d') + '&');
+
+async function readFeed(url, group) {
+  const doc = new DOMParser().parseFromString(await get(url), 'text/xml');
+  if (!doc.querySelector('channel')) throw new Error('bad feed');
+  return [...doc.querySelectorAll('item')].map(it => {
+    const t = k => it.querySelector(k)?.textContent || '';
+    return { name: group, title: t('title'), link: t('link'), source: t('source'), date: Date.parse(t('pubDate')) || 0 };
+  }).sort((a, b) => b.date - a.date).slice(0, 10);
+}
+
+const names = () => [...new Set(holdings.map(h => h.name))];
+const topics = () => [...new Set(holdings.map(h => industries[symbol(h)]).filter(Boolean))];
+
 async function collectNews() {
-  const failed = [], items = [];
-  // 한 종목씩 차례로 요청 (동시에 보내면 차단될 수 있음)
-  for (const name of new Set(holdings.map(h => h.name))) {
-    try {
-      const xml = await get('https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=' + encodeURIComponent('"' + name + '" when:2d'));
-      const doc = new DOMParser().parseFromString(xml, 'text/xml');
-      if (!doc.querySelector('channel')) throw new Error('bad feed');
-      const found = [...doc.querySelectorAll('item')].map(it => {
-        const t = k => it.querySelector(k)?.textContent || '';
-        return { name, title: t('title'), link: t('link'), source: t('source'), date: Date.parse(t('pubDate')) || 0 };
-      });
-      items.push(...found.sort((a, b) => b.date - a.date).slice(0, 10));
-    } catch (e) {
-      failed.push(name);
-      items.push(...news.items.filter(x => x.name === name)); // 실패하면 이전 뉴스 유지
-    }
-  }
-  news = { at: failed.length ? news.at : Date.now(), items };
+  const failed = [], next = { at: Date.now(), items: [], industry: [], economy: [] };
+  // 한 건씩 차례로 요청 (동시에 보내면 차단될 수 있음). 실패하면 이전 뉴스 유지
+  const add = async (list, url, group) => {
+    try { next[list].push(...await readFeed(url, group)); }
+    catch (e) { failed.push(group); next[list].push(...(news[list] || []).filter(x => x.name === group)); }
+  };
+  for (const h of holdings) await lookupIndustry(h);
+  save('industries', industries);
+  for (const n of names()) await add('items', searchFeed('"' + n + '"'), n);
+  for (const t of topics()) await add('industry', searchFeed(t), t);
+  await add('economy', feed('headlines/section/topic/BUSINESS?'), '경제 주요 뉴스');
+  if (failed.length) next.at = news.at;
+  news = next;
   save('news', news);
   drawNews();
-  if (failed.length) $('#msg').textContent = '뉴스를 가져오지 못한 종목: ' + failed.join(', ');
+  if (failed.length) $('#msg').textContent = '뉴스를 가져오지 못한 항목: ' + failed.join(', ');
 }
 
 function drawNews() {
   $('#newsAt').textContent = news.at ? '마지막 수집: ' + new Date(news.at).toLocaleString('ko-KR') : '아직 수집한 뉴스가 없습니다.';
+  for (const b of $('#newsKind').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.kind === kind);
   const today = new Date().toDateString();
-  $('#newsList').innerHTML = [...new Set(holdings.map(h => h.name))].map(name => {
-    const items = news.items.filter(x => x.name === name);
-    return `<div class="card"><b>${esc(name)}</b>` + (items.map(x => `<p>
+  const list = { company: news.items, industry: news.industry || [], economy: news.economy || [] }[kind];
+  const groups = { company: names(), industry: topics(), economy: ['경제 주요 뉴스'] }[kind];
+  const related = g => kind === 'industry' ? ` <span class="sub">${esc(holdings.filter(h => industries[symbol(h)] === g).map(h => h.name).join(', '))}</span>` : '';
+  $('#newsList').innerHTML = groups.map(g => `<div class="card"><b>${esc(g)}</b>${related(g)}` + (list.filter(x => x.name === g).map(x => `<p>
       ${new Date(x.date).toDateString() === today ? '🆕 ' : ''}<a href="${/^https:\/\//.test(x.link) ? esc(x.link) : '#'}">${esc(x.title)}</a><br>
       <span class="sub">${esc(x.source)} · ${new Date(x.date).toLocaleString('ko-KR')}</span></p>`).join('')
-      || '<p class="sub">수집된 뉴스가 없습니다.</p>') + '</div>';
-  }).join('') || '<div class="card sub">보유 종목을 먼저 추가하세요.</div>';
+      || '<p class="sub">수집된 뉴스가 없습니다. "지금 새로고침"을 눌러 주세요.</p>') + '</div>').join('')
+    || `<div class="card sub">${kind === 'industry' && holdings.length ? '자동으로 알 수 있는 산업이 없습니다. 위에서 검색어를 직접 입력하세요.' : '보유 종목을 먼저 추가하세요.'}</div>`;
+  $('#keywords').hidden = kind !== 'industry' || !holdings.length;
+  $('#kwForm').innerHTML = holdings.map(h => `<p class="row"><span>${esc(h.name)}</span><input data-key="${esc(symbol(h))}" value="${esc(industries[symbol(h)] || '')}" maxlength="30" placeholder="예: 반도체"></p>`).join('')
+    + '<button type="submit">저장하고 다시 수집</button>';
 }
+
+$('#newsKind').onclick = e => { if (e.target.dataset.kind) { kind = e.target.dataset.kind; drawNews(); } };
+$('#kwForm').onsubmit = e => {
+  e.preventDefault();
+  for (const i of e.target.querySelectorAll('input')) industries[i.dataset.key] = i.value.trim();
+  save('industries', industries);
+  $('#keywords').open = false;
+  run($('#refresh'), collectNews);
+};
 
 async function run(button, fn) {
   $('#msg').textContent = '';
@@ -482,7 +555,7 @@ async function run(button, fn) {
 }
 
 // 오늘 아직 수집하지 않았거나, 뉴스가 없는 종목이 있으면 자동 수집
-const stale = () => holdings.length && (!news.at || new Date(news.at).toDateString() !== new Date().toDateString()
+const stale = () => holdings.length && (!news.at || !news.economy || new Date(news.at).toDateString() !== new Date().toDateString()
   || holdings.some(h => !news.items.some(x => x.name === h.name)));
 
 $('#tabs').onclick = e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); };
@@ -513,7 +586,7 @@ $('#list').onclick = e => {
   picked = null; $('#picks').innerHTML = '';
   $('#formTitle').textContent = '종목 수정';
   for (const k of ['name', 'qty', 'buy']) f.elements[k].value = h[k];
-  f.elements.manual.value = h.manual || '';
+  for (const k of ['manual', 'target', 'stop']) f.elements[k].value = h[k] || '';
   f.scrollIntoView({ behavior:'smooth' });
 };
 
@@ -521,11 +594,13 @@ $('#list').onclick = e => {
 function clean(v) {
   const h = { id: String(v.id || Date.now() + Math.random().toString(36).slice(2)),
     name: String(v.name || '').trim().slice(0, 40), market: String(v.market),
-    code: String(v.code || '').trim().toUpperCase(), qty: Number(v.qty), buy: Number(v.buy), manual: Number(v.manual) || 0 };
+    code: String(v.code || '').trim().toUpperCase(), qty: Number(v.qty), buy: Number(v.buy), manual: Number(v.manual) || 0,
+    target: Number(v.target) || 0, stop: Number(v.stop) || 0 };
   if (!h.name) throw new Error('종목명을 입력하세요.');
   if (!['KRX', 'KOSDAQ', 'US'].includes(h.market)) throw new Error('시장을 선택하세요.');
   if (!/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(h.code)) throw new Error('종목코드를 확인하세요.');
-  if (!(h.qty > 0) || !(h.buy > 0) || h.manual < 0) throw new Error('보유수와 가격은 0보다 커야 합니다.');
+  if (!(h.qty > 0) || !(h.buy > 0) || h.manual < 0 || h.target < 0 || h.stop < 0) throw new Error('보유수와 가격은 0보다 커야 합니다.');
+  if (h.target && h.stop && h.stop >= h.target) throw new Error('손절가는 목표가보다 낮아야 합니다.');
   return h;
 }
 
@@ -594,6 +669,8 @@ $('#open').onclick = () => Android.open(claudeUrl);
 
 drawHoldings();
 if (holdings.length) run(null, refreshPrices);
+// 앱이 켜져 있는 동안 5분마다 시세 확인 (목표가·손절가 표시용)
+setInterval(() => { if (holdings.length && !document.hidden) refreshPrices().catch(() => {}); }, 5 * 60000);
 </script>
 </body>
 </html>
