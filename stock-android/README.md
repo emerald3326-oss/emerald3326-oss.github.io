@@ -16,6 +16,13 @@
 파일의 `<meta name="app" content="my-stock-note">` 줄은 지우지 않는다.
 새 인터넷 주소 추가, `.java`·`main.js`·`preload.js` 수정은 다시 빌드해 설치해야 한다.
 
+## 자동 동기화 (선택)
+1. https://console.firebase.google.com 에서 **새 프로젝트**를 만든다.
+2. **Authentication → 로그인 방법 → 이메일/비밀번호** 사용 설정 → **사용자 추가**로 내 계정을 만든다.
+3. Authentication → 설정 → 사용자 작업에서 **만들기(가입) 사용 설정을 끈다**.
+4. **Realtime Database → 데이터베이스 만들기**(잠금 모드) → **규칙**에 `database.rules.json` 내용을 붙여넣고 게시한다.
+5. 데이터베이스 URL 과 **프로젝트 설정 → 웹 API 키**를 앱의 "자동 동기화"에 입력하고 로그인한다. 다른 기기도 같은 값으로 로그인한다.
+
 ## 설치
 APK 파일을 휴대폰에서 열고, "출처를 알 수 없는 앱 설치"를 허용한다.
 
