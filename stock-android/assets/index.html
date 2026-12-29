@@ -158,7 +158,8 @@ async function refreshPrices() {
 
 async function collectNews() {
   const failed = [], items = [];
-  await Promise.all([...new Set(holdings.map(h => h.name))].map(async name => {
+  // 한 종목씩 차례로 요청 (동시에 보내면 차단될 수 있음)
+  for (const name of new Set(holdings.map(h => h.name))) {
     try {
       const xml = await get('https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=' + encodeURIComponent('"' + name + '" when:2d'));
       const doc = new DOMParser().parseFromString(xml, 'text/xml');
@@ -172,7 +173,7 @@ async function collectNews() {
       failed.push(name);
       items.push(...news.items.filter(x => x.name === name)); // 실패하면 이전 뉴스 유지
     }
-  }));
+  }
   news = { at: failed.length ? news.at : Date.now(), items };
   save('news', news);
   drawNews();
