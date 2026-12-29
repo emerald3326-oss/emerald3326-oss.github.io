@@ -11,6 +11,11 @@
 - 기업분석: 질문을 claude.ai 로 넘긴다
 - 지원: Android 8.0 이상
 
+## 화면 고치기 (재설치 없음)
+`assets/index.html` 을 고쳐 기본 브랜치에 반영하면, 게시된 뒤 앱을 다시 켤 때 적용된다 (Windows·안드로이드 공통).
+파일의 `<meta name="app" content="my-stock-note">` 줄은 지우지 않는다.
+새 인터넷 주소 추가, `.java`·`main.js`·`preload.js` 수정은 다시 빌드해 설치해야 한다.
+
 ## 설치
 APK 파일을 휴대폰에서 열고, "출처를 알 수 없는 앱 설치"를 허용한다.
 

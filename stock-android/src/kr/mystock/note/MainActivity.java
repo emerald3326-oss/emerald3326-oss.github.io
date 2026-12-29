@@ -14,6 +14,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -23,6 +25,9 @@ import org.json.JSONObject;
 
 /** 화면은 assets/index.html, 여기서는 인터넷 요청·외부 링크·복사만 담당한다. */
 public class MainActivity extends Activity {
+    // 기본 브랜치에 반영하면 GitHub Pages 에 게시되고, 앱은 다음 실행 때 그 화면을 받아 쓴다.
+    private static final String REMOTE =
+            "https://emerald3326-oss.github.io/username.github.io/stock-android/assets/index.html";
     private WebView web;
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
 
@@ -33,6 +38,7 @@ public class MainActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true); // 받아 둔 화면 파일을 열기 위해 필요
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -43,7 +49,16 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "Android");
         setContentView(web);
-        web.loadUrl("file:///android_asset/index.html");
+        pool.execute(new Runnable() {
+            public void run() {
+                final String page = page();
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (!isDestroyed()) web.loadUrl(page);
+                    }
+                });
+            }
+        });
     }
 
     @Override
@@ -51,6 +66,24 @@ public class MainActivity extends Activity {
         pool.shutdownNow();
         web.destroy();
         super.onDestroy();
+    }
+
+    /** 최신 화면 → 지난번에 받은 화면 → 설치할 때 들어 있던 화면 */
+    private String page() {
+        File saved = new File(getFilesDir(), "index.html");
+        try {
+            String html = download(new URL(REMOTE));
+            if (html.contains("<meta name=\"app\" content=\"my-stock-note\">") && html.trim().endsWith("</html>")) {
+                File temp = new File(getFilesDir(), "index.tmp");
+                try (FileOutputStream out = new FileOutputStream(temp)) {
+                    out.write(html.getBytes("UTF-8"));
+                }
+                temp.renameTo(saved);
+            }
+        } catch (Exception ignored) {
+            // 인터넷이 없으면 저장된 화면 사용
+        }
+        return saved.exists() ? Uri.fromFile(saved).toString() : "file:///android_asset/index.html";
     }
 
     private void open(String url) {
@@ -76,9 +109,14 @@ public class MainActivity extends Activity {
                 || !(host.equals("query1.finance.yahoo.com") || host.equals("news.google.com") || host.equals("ac.stock.naver.com"))) {
             throw new SecurityException("허용되지 않은 주소");
         }
+        return download(url);
+    }
+
+    private static String download(URL url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setConnectTimeout(10000);
-        c.setReadTimeout(15000);
+        c.setConnectTimeout(5000);
+        c.setReadTimeout(10000);
+        c.setUseCaches(false);
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) MyStockNote");
         try {
             if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
