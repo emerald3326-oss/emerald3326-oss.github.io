@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="app" content="my-stock-note">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1b1f27; --sub:#6b7280; --line:#e5e7eb; --accent:#2457d6; --up:#d92d20; --down:#1d5fd1; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; background:var(--bg); color:var(--ink); line-height:1.6; }
+  header { padding:16px 16px 0; max-width:860px; margin:auto; }
+  h1 { font-size:20px; margin:0 0 12px; }
+  nav { display:flex; gap:6px; }
+  nav button { flex:1; background:var(--card); color:var(--sub); border:1px solid var(--line); }
+  nav button[aria-selected=true] { background:var(--accent); color:#fff; border-color:var(--accent); }
+  main { max-width:860px; margin:auto; padding:12px 16px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:10px; }
+  input, select, button, textarea { font:inherit; padding:9px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  button { cursor:pointer; background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.ghost { background:#fff; color:var(--ink); border-color:var(--line); }
+  button:disabled { opacity:.5; cursor:wait; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; }
+  .row { display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap; }
+  .sub { color:var(--sub); font-size:13px; }
+  .up { color:var(--up); } .down { color:var(--down); }
+  .nums { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:8px; font-variant-numeric:tabular-nums; }
+  .nums b { display:block; font-size:15px; }
+  nav button { white-space:nowrap; padding:9px 0; font-size:13px; }
+  td { white-space:nowrap; }
+  #daily, #weights { overflow-x:auto; }
+  @media (max-width:420px) { table { font-size:12px; } }
+  .hit { border:2px solid var(--up); } .hit.stop { border-color:var(--down); }
+  .big { font-size:28px; font-weight:700; display:block; }
+  table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
+  th, td { padding:5px 4px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  button[aria-pressed=true] { background:var(--accent); color:#fff; }
+  .key { display:inline-block; width:14px; height:3px; vertical-align:middle; margin-right:4px; }
+  #chart svg { width:100%; height:auto; display:block; touch-action:pan-y; }
+  #msg { color:var(--up); min-height:1.6em; }
+  a { color:var(--accent); }
+  @media (max-width:520px) { .nums { grid-template-columns:repeat(2,1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>📈 내 주식 노트</h1>
+  <nav id="tabs">
+    <button data-tab="hold" aria-selected="true">보유주식</button>
+    <button data-tab="asset" aria-selected="false">내 자산</button>
+    <button data-tab="sell" aria-selected="false">매도</button>
+    <button data-tab="news" aria-selected="false">뉴스</button>
+    <button data-tab="ana" aria-selected="false">기업분석</button>
+  </nav>
+</header>
+<main>
+  <div id="msg" role="status"></div>
+  <div id="alerts" role="status"></div>
+
+  <section id="hold">
+    <div id="total" class="card"></div>
+    <p class="row"><span id="priceAt" class="sub"></span><button id="prices" class="ghost">시세 새로고침</button></p>
+    <div id="list"></div>
+    <form id="form" class="card">
+      <b id="formTitle">종목 추가</b>
+      <div class="grid">
+        <input name="name" placeholder="보유주식명 (예: 삼성전자, 애플)" required maxlength="40" autocomplete="off">
+        <input name="qty" type="number" step="any" min="0" placeholder="보유수" required>
+        <input name="buy" type="number" step="any" min="0" placeholder="구매가(1주)" required>
+        <input name="manual" type="number" step="any" min="0" placeholder="현재가 직접입력(선택)">
+        <input name="target" type="number" step="any" min="0" placeholder="목표가(선택)">
+        <input name="stop" type="number" step="any" min="0" placeholder="손절가(선택)">
+      </div>
+      <div id="picks"></div>
+      <p><button type="submit">저장</button> <button type="reset" class="ghost">취소</button></p>
+      <div class="sub">현재가는 야후 파이낸스 시세(지연될 수 있음)이며, 직접 입력하면 그 값이 우선합니다.</div>
+    </form>
+    <details class="card"><summary>백업 · 복원</summary>
+      <p class="sub">앱을 지우면 내역도 지워집니다. 백업 문자를 복사해 메모 앱 등에 보관하세요.</p>
+      <textarea id="backup" rows="4" style="width:100%" placeholder="복원할 백업 문자를 붙여넣으세요"></textarea>
+      <p><button type="button" id="export">백업 복사</button> <button type="button" id="import" class="ghost">복원</button></p>
+    </details>
+  </section>
+
+  <section id="news" hidden>
+    <div class="row card"><span id="newsAt" class="sub"></span><button id="refresh">지금 새로고침</button></div>
+    <p id="newsKind"><button type="button" class="ghost" data-kind="company">내 종목</button> <button type="button" class="ghost" data-kind="industry">관련 산업</button> <button type="button" class="ghost" data-kind="economy">경제 주요</button></p>
+    <details id="keywords" class="card" hidden><summary>산업 검색어 바꾸기</summary><form id="kwForm"></form></details>
+    <div id="newsList"></div>
+  </section>
+
+  <section id="asset" hidden>
+    <div id="sum" class="card"></div>
+    <div class="card">
+      <div class="row"><b>자산 변동</b>
+        <span id="range"><button type="button" class="ghost" data-days="7">1주</button> <button type="button" class="ghost" data-days="30">1개월</button> <button type="button" class="ghost" data-days="0">전체</button></span></div>
+      <div id="chart"></div>
+    </div>
+    <div id="daily" class="card"></div>
+    <div id="weights" class="card"></div>
+    <p class="row"><span id="assetNote" class="sub"></span><button id="assetRefresh" class="ghost">새로고침</button></p>
+  </section>
+
+  <section id="sell" hidden>
+    <div id="realized" class="card"></div>
+    <form id="sellForm" class="card">
+      <b>매도 기록하기</b>
+      <div class="grid">
+        <select name="id" required aria-label="매도할 종목" style="grid-column:1/-1"></select>
+        <input name="qty" type="number" step="any" min="0" placeholder="매도 수량" required>
+        <input name="sell" type="number" step="any" min="0" placeholder="매도가(1주)" required>
+        <input name="date" type="date" required aria-label="매도일">
+        <input name="fee" type="number" step="any" min="0" placeholder="수수료·세금(선택)">
+      </div>
+      <p><button type="submit">매도 저장</button></p>
+      <div class="sub">저장하면 보유수에서 자동으로 빠집니다. 실제 주문이 나가는 것은 아닙니다. 미국 주식의 가격·수수료는 달러로 입력하세요.</div>
+    </form>
+    <div id="sales"></div>
+  </section>
+
+  <section id="ana" hidden>
+    <form id="anaForm" class="card">
+      <div class="grid">
+        <input name="company" list="held" placeholder="기업명 또는 종목코드" required maxlength="60">
+        <datalist id="held"></datalist>
+        <select name="level"><option>초보</option><option>중급</option><option>고급</option></select>
+      </div>
+      <p><input name="question" placeholder="특히 궁금한 점 (선택)" style="width:100%" maxlength="500"></p>
+      <button type="submit">Claude 앱에서 분석</button>
+      <div class="sub">내 기업분석 스킬이 있는 Claude로 질문을 보냅니다.</div>
+    </form>
+    <div id="ask" class="card" hidden>
+      <textarea id="question" rows="3" style="width:100%" readonly></textarea>
+      <p><button type="button" id="open">Claude 다시 열기</button></p>
+      <div class="sub">질문은 복사해 두었습니다. 입력창이 비어 있으면 붙여넣으세요.</div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+let prev = load('prev', {}), fx = load('fx', 0), history = load('history', {}), days = 30, sales = load('sales', []), industries = load('industries', {}), kind = 'company';
+let holdings = load('holdings', []), prices = load('prices', {}), news = load('news', { at: null, items: [] }), editing = '';
+
+/* 인터넷 요청은 안드로이드 코드가 대신 한다 */
+const waiting = {}; let seq = 0;
+function onHttp(id, ok, body) {
+  const w = waiting[id]; delete waiting[id];
+  if (w) ok ? w.ok(body) : w.no(new Error(body));
+}
+const get = url => new Promise((ok, no) => { const id = String(++seq); waiting[id] = { ok, no }; Android.get(id, url); });
+
+const symbol = h => h.code + (h.market === 'KRX' ? '.KS' : h.market === 'KOSDAQ' ? '.KQ' : '');
+const currency = h => h.market === 'US' ? 'USD' : 'KRW';
+const money = (v, cur) => v === null ? '-' : new Intl.NumberFormat('ko-KR', { style:'currency', currency:cur }).format(v);
+const sign = v => v === null || v === 0 ? '' : v > 0 ? 'up' : 'down';
+const plus = v => v > 0 ? '+' : '';
+
+function view(h) {
+  const price = h.manual || prices[symbol(h)] || null;
+  return { ...h, price, currency: currency(h),
+    profit: price === null ? null : (price - h.buy) * h.qty,
+    rate: price === null ? null : (price / h.buy - 1) * 100 };
+}
+
+// 현재가가 목표가 이상이면 'target', 손절가 이하면 'stop'
+const reached = h => h.price === null ? '' : h.target && h.price >= h.target ? 'target' : h.stop && h.price <= h.stop ? 'stop' : '';
+
+function drawAlerts(data) {
+  $('#alerts').innerHTML = data.filter(reached).map(h => {
+    const hit = reached(h);
+    return `<div class="card hit ${hit}"><b>${hit === 'target' ? '🎯 목표가 도달' : '⚠️ 손절가 도달'}: ${esc(h.name)}</b>
+      <div class="sub">현재가 ${money(h.price, h.currency)} · ${hit === 'target' ? '목표가 ' + money(h.target, h.currency) : '손절가 ' + money(h.stop, h.currency)}</div></div>`;
+  }).join('');
+}
+
+function drawHoldings() {
+  const data = holdings.map(view);
+  $('#held').innerHTML = data.map(h => `<option value="${esc(h.name)}">`).join('');
+  $('#total').innerHTML = ['KRW', 'USD'].map(cur => {
+    const g = data.filter(h => h.currency === cur && h.price !== null);
+    if (!g.length) return '';
+    const cost = g.reduce((a, h) => a + h.buy * h.qty, 0), profit = g.reduce((a, h) => a + h.profit, 0);
+    return `<div class="row"><span>${cur === 'KRW' ? '국내' : '해외'} 평가금액 <b>${money(cost + profit, cur)}</b></span>
+      <span class="${sign(profit)}">${plus(profit)}${money(profit, cur)} (${plus(profit)}${(profit / cost * 100).toFixed(2)}%)</span></div>`;
+  }).join('') || '<span class="sub">아래에서 보유 종목을 추가하세요.</span>';
+  drawAlerts(data);
+  $('#list').innerHTML = data.map(h => `<div class="card ${reached(h) ? 'hit ' + reached(h) : ''}">
+    <div class="row"><span><b>${esc(h.name)}</b> <span class="sub">${h.market === 'US' ? '미국' : h.market === 'KRX' ? '코스피' : '코스닥'} ${esc(h.code)}</span></span>
+      <span><button class="ghost" data-sell="${esc(h.id)}">매도</button> <button class="ghost" data-edit="${esc(h.id)}">수정</button> <button class="ghost" data-del="${esc(h.id)}">삭제</button></span></div>
+    <div class="nums">
+      <div><span class="sub">보유수</span><b>${h.qty.toLocaleString()}주</b></div>
+      <div><span class="sub">구매가</span><b>${money(h.buy, h.currency)}</b></div>
+      <div><span class="sub">현재가${h.manual ? ' (직접)' : ''}</span><b>${money(h.price, h.currency)}</b></div>
+      <div class="${sign(h.profit)}"><span class="sub">현재수익</span><b>${plus(h.profit)}${money(h.profit, h.currency)}</b>${h.rate === null ? '' : plus(h.rate) + h.rate.toFixed(2) + '%'}</div>
+    </div>${h.target || h.stop ? `<div class="sub">${h.target ? '목표가 ' + money(h.target, h.currency) : ''}${h.target && h.stop ? ' · ' : ''}${h.stop ? '손절가 ' + money(h.stop, h.currency) : ''}</div>` : ''}</div>`).join('');
+}
+
+/* 종목명 → 시장·종목코드 (네이버 증권 검색) */
+let picked = null, timer = null;
+const norm = s => s.replace(/\s+/g, '').toUpperCase();
+const label = m => m === 'US' ? '미국' : m === 'KRX' ? '코스피' : '코스닥';
+
+async function search(q) {
+  const j = JSON.parse(await get('https://ac.stock.naver.com/ac?target=stock,etf&q=' + encodeURIComponent(q)));
+  return j.items.map(x => {
+    const market = x.typeCode === 'KOSPI' ? 'KRX' : x.typeCode === 'KOSDAQ' ? 'KOSDAQ' : x.nationCode === 'USA' ? 'US' : null;
+    return market && { name: x.name.slice(0, 40), market, code: market === 'US' ? x.code.replace(/[. ]/g, '-') : x.code };
+  }).filter(Boolean).slice(0, 6);
+}
+
+function showPicks(list) {
+  $('#picks').innerHTML = list.map((x, i) => `<p style="margin:6px 0"><button type="button" class="ghost" data-pick="${i}" style="width:100%;text-align:left">
+    ${esc(x.name)} <span class="sub">${label(x.market)} ${esc(x.code)}</span></button></p>`).join('');
+  $('#picks').onclick = e => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    picked = list[b.dataset.pick];
+    $('#form').elements.name.value = picked.name;
+    $('#picks').innerHTML = `<div class="sub">선택됨: ${label(picked.market)} ${esc(picked.code)}</div>`;
+  };
+}
+
+$('#form').elements.name.oninput = e => {
+  const q = e.target.value.trim();
+  picked = null;
+  clearTimeout(timer);
+  $('#picks').innerHTML = '';
+  if (!q) return;
+  timer = setTimeout(async () => {
+    try {
+      const list = await search(q);
+      if (e.target.value.trim() === q && !picked) showPicks(list);
+    } catch (err) { $('#picks').innerHTML = '<div class="sub">종목 검색에 실패했습니다. 인터넷 연결을 확인하세요.</div>'; }
+  }, 300);
+};
+
+// 저장할 때 사용할 종목: 고른 것 → 수정 중인 기존 종목 → 이름이 똑같은 검색 결과
+async function resolve(name) {
+  clearTimeout(timer);
+  if (picked && picked.name === name) return picked;
+  const old = holdings.find(x => x.id === editing);
+  if (old && old.name === name) return old;
+  if (!name) throw new Error('종목명을 입력하세요.');
+  const list = await search(name);
+  const same = list.find(x => norm(x.name) === norm(name) || x.code === norm(name));
+  if (same) return same;
+  showPicks(list);
+  throw new Error(list.length ? '아래 목록에서 종목을 골라 주세요.' : '종목을 찾지 못했습니다. 이름을 확인해 주세요.');
+}
+
+async function refreshPrices() {
+  const failed = [];
+  await Promise.all(holdings.filter(h => !h.manual).map(async h => {
+    try {
+      const j = JSON.parse(await get('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(symbol(h))));
+      const meta = j.chart.result[0].meta, p = meta.regularMarketPrice;
+      if (!(p > 0)) throw new Error('no price');
+      prices[symbol(h)] = p;
+      prev[symbol(h)] = meta.chartPreviousClose || meta.previousClose || 0;
+    } catch (e) { failed.push(h.name); }
+  }));
+  if (holdings.some(h => h.market === 'US')) {
+    try {
+      const j = JSON.parse(await get('https://query1.finance.yahoo.com/v8/finance/chart/KRW=X'));
+      const rate = j.chart.result[0].meta.regularMarketPrice;
+      if (!(rate > 0)) throw new Error('no rate');
+      fx = rate; save('fx', fx);
+    } catch (e) { failed.push('환율'); }
+  }
+  save('prices', prices); save('prev', prev);
+  if (!failed.length) record();
+  drawHoldings();
+  drawAsset();
+  $('#priceAt').textContent = failed.length ? '시세를 못 가져온 종목: ' + failed.join(', ') : '시세 갱신: ' + new Date().toLocaleString('ko-KR');
+}
+
+/* ---------- 내 자산 ---------- */
+
+// 원화 환산 합계. 시세나 환율이 없는 종목이 있으면 complete = false
+function totals() {
+  let value = 0, cost = 0, change = 0, complete = true;
+  const items = holdings.map(view).map(h => {
+    const rate = h.market === 'US' ? fx : 1;
+    if (h.price === null || !rate) { complete = false; return null; }
+    const before = h.manual ? 0 : prev[symbol(h)];
+    const item = { name: h.name, value: h.price * h.qty * rate, change: before ? (h.price - before) * h.qty * rate : null };
+    value += item.value; cost += h.buy * h.qty * rate; change += item.change || 0;
+    return item;
+  }).filter(Boolean);
+  return { value, cost, change, complete, items };
+}
+
+const dayKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+// 하루에 한 건, 그날의 마지막 값을 남긴다
+function record() {
+  const t = totals();
+  if (!holdings.length || !t.complete) return;
+  history[dayKey(new Date())] = { v: Math.round(t.value), c: Math.round(t.cost) };
+  save('history', history);
+}
+
+const won = v => money(Math.round(v), 'KRW');
+const delta = v => `<span class="${sign(Math.round(v))}">${plus(Math.round(v))}${won(v)}</span>`;
+const pct = (v, base) => base ? `${plus(v)}${(v / base * 100).toFixed(2)}%` : '';
+
+function drawAsset() {
+  const t = totals(), profit = t.value - t.cost;
+  $('#sum').innerHTML = !t.items.length ? '<span class="sub">보유 종목을 추가하면 합계가 표시됩니다.</span>' :
+    `<span class="sub">총 자산 (주식 평가금액, 원화 환산)</span><b class="big">${won(t.value)}</b>
+     <div class="row"><span>총 매입금액</span><span>${won(t.cost)}</span></div>
+     <div class="row"><span>총 수익</span><span>${delta(profit)} <span class="${sign(profit)}">${pct(profit, t.cost)}</span></span></div>
+     <div class="row"><span>실현 수익 (매도)</span><span>${delta(realized())}</span></div>
+     <div class="row"><span>전일 대비</span><span>${delta(t.change)} <span class="${sign(t.change)}">${pct(t.change, t.value - t.change)}</span></span></div>`
+    + (t.complete ? '' : '<p class="sub up">시세를 아직 못 가져온 종목은 합계에서 빠졌습니다.</p>');
+  $('#weights').innerHTML = '<b>종목별 비중</b><table><tr><th>종목</th><th>평가금액</th><th>비중</th><th>전일 대비</th></tr>' +
+    [...t.items].sort((a, b) => b.value - a.value).map(x => `<tr><td>${esc(x.name)}</td><td>${won(x.value)}</td>
+      <td>${(x.value / t.value * 100).toFixed(1)}%</td><td>${x.change === null ? '-' : delta(x.change)}</td></tr>`).join('') + '</table>';
+  $('#weights').hidden = !t.items.length;
+  $('#assetNote').textContent = holdings.some(h => h.market === 'US') && fx ? '적용 환율: 1달러 = ' + fx.toLocaleString('ko-KR') + '원' : '';
+  drawHistory();
+}
+
+function drawHistory() {
+  for (const b of $('#range').children) b.setAttribute('aria-pressed', Number(b.dataset.days) === days);
+  const from = days ? dayKey(new Date(Date.now() - days * 86400000)) : '';
+  const all = Object.keys(history).sort();
+  const keys = all.filter(k => k >= from);
+  // 표: 기록일 사이의 변화
+  $('#daily').hidden = !keys.length;
+  $('#daily').innerHTML = '<b>날짜별 기록</b><table><tr><th>날짜</th><th>총 자산</th><th>직전 기록 대비</th><th>총 수익</th></tr>' +
+    keys.slice().reverse().slice(0, 60).map(k => {
+      const d = history[k], before = history[all[all.indexOf(k) - 1]];
+      return `<tr><td>${k.slice(5)}</td><td>${won(d.v)}</td><td>${before ? delta(d.v - before.v) : '-'}</td><td>${delta(d.v - d.c)}</td></tr>`;
+    }).join('') + '</table>';
+  if (keys.length < 2) {
+    $('#chart').innerHTML = '<p class="sub">그래프는 기록이 이틀 이상 쌓이면 표시됩니다. 앱을 연 날의 자산이 하루 한 번 기록됩니다.</p>';
+    return;
+  }
+  const W = 360, H = 200, L = 52, R = 8, T = 10, B = 24;
+  const time = k => new Date(k + 'T00:00:00').getTime();
+  const values = keys.flatMap(k => [history[k].v, history[k].c]);
+  let min = Math.min(...values), max = Math.max(...values);
+  const pad = (max - min) * 0.1 || max * 0.05 || 1; min -= pad; max += pad;
+  const x = k => L + (time(k) - time(keys[0])) / (time(keys.at(-1)) - time(keys[0])) * (W - L - R);
+  const y = v => T + (max - v) / (max - min) * (H - T - B);
+  const unit = max >= 1e8 ? [1e8, '억'] : [1e4, '만'];
+  const line = (f, color) => `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${keys.map(k => x(k).toFixed(1) + ',' + y(history[k][f]).toFixed(1)).join(' ')}"/>`;
+  $('#chart').innerHTML = `<p class="sub" style="margin:4px 0"><span class="key" style="background:#2a78d6"></span>총 자산 &nbsp; <span class="key" style="background:#eb6834"></span>매입금액</p>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="총 자산과 매입금액 변화 그래프">
+    ${[0, 0.5, 1].map(f => { const v = min + (max - min) * f; return `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e5e7eb"/>
+      <text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#6b7280">${(v / unit[0]).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit[1]}</text>`; }).join('')}
+    <text x="${L}" y="${H - 6}" font-size="10" fill="#6b7280">${keys[0].slice(5)}</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="#6b7280">${keys.at(-1).slice(5)}</text>
+    <line id="cross" y1="${T}" y2="${H - B}" stroke="#6b7280" visibility="hidden"/>
+    ${line('c', '#eb6834')}${line('v', '#2a78d6')}</svg>
+    <div id="tip" class="sub">그래프를 누르면 그날의 값이 표시됩니다.</div>`;
+  const svg = $('#chart svg');
+  svg.onpointermove = svg.onpointerdown = e => {
+    const box = svg.getBoundingClientRect(), at = (e.clientX - box.left) / box.width * W;
+    const k = keys.reduce((a, b) => Math.abs(x(b) - at) < Math.abs(x(a) - at) ? b : a);
+    $('#cross').setAttribute('x1', x(k)); $('#cross').setAttribute('x2', x(k)); $('#cross').setAttribute('visibility', 'visible');
+    $('#tip').textContent = `${k} · 총 자산 ${won(history[k].v)} · 매입 ${won(history[k].c)}`;
+  };
+}
+
+/* ---------- 매도 ---------- */
+
+// 실현 수익 = (매도가 - 구매가) × 수량 - 수수료. 원화 환산은 저장 당시 환율
+const gain = s => (s.sell - s.buy) * s.qty - s.fee;
+const realized = () => sales.reduce((a, s) => a + gain(s) * s.fx, 0);
+
+function drawSales() {
+  const select = $('#sellForm').elements.id, chosen = select.value;
+  select.innerHTML = '<option value="">매도할 종목 선택</option>' + holdings.map(h => `<option value="${esc(h.id)}">${esc(h.name)} (${h.qty.toLocaleString()}주)</option>`).join('');
+  select.value = holdings.some(h => h.id === chosen) ? chosen : '';
+  const date = $('#sellForm').elements.date;
+  date.max = dayKey(new Date());
+  if (!date.value) date.value = date.max;
+
+  const year = String(new Date().getFullYear());
+  const thisYear = sales.filter(s => s.date.startsWith(year)).reduce((a, s) => a + gain(s) * s.fx, 0);
+  const cost = sales.reduce((a, s) => a + s.buy * s.qty * s.fx, 0);
+  $('#realized').innerHTML = !sales.length ? '<span class="sub">아직 매도 기록이 없습니다.</span>' :
+    `<span class="sub">누적 실현 수익 (원화 환산)</span><b class="big ${sign(realized())}">${plus(Math.round(realized()))}${won(realized())}</b>
+     <div class="row"><span>누적 수익률</span><span class="${sign(realized())}">${pct(realized(), cost)}</span></div>
+     <div class="row"><span>${year}년 실현 수익</span><span>${delta(thisYear)}</span></div>
+     <div class="row"><span>매도 횟수</span><span>${sales.length}회 (수익 ${sales.filter(s => gain(s) > 0).length} · 손실 ${sales.filter(s => gain(s) < 0).length})</span></div>`;
+
+  $('#sales').innerHTML = [...sales].sort((a, b) => b.date.localeCompare(a.date)).map(s => {
+    const cur = currency(s), g = gain(s);
+    return `<div class="card">
+      <div class="row"><span><b>${esc(s.name)}</b> <span class="sub">${esc(s.date)}</span></span>
+        <button class="ghost" data-undo="${esc(s.key)}">매도 취소</button></div>
+      <div class="nums">
+        <div><span class="sub">매도 수량</span><b>${s.qty.toLocaleString()}주</b></div>
+        <div><span class="sub">구매가</span><b>${money(s.buy, cur)}</b></div>
+        <div><span class="sub">매도가</span><b>${money(s.sell, cur)}</b></div>
+        <div class="${sign(g)}"><span class="sub">실현 수익</span><b>${plus(g)}${money(g, cur)}</b>${pct(g, s.buy * s.qty)}</div>
+      </div></div>`;
+  }).join('');
+}
+
+// 저장·복원에서 함께 쓰는 검사
+function cleanSale(v) {
+  const h = clean({ ...v, manual: 0 });
+  const s = { key: String(v.key), holding: String(v.holding), name: h.name, market: h.market, code: h.code,
+    qty: h.qty, buy: h.buy, sell: Number(v.sell), fee: Number(v.fee) || 0, fx: Number(v.fx), date: String(v.date) };
+  if (!(s.sell > 0) || s.fee < 0) throw new Error('매도가를 확인하세요.');
+  if (!(s.fx > 0)) throw new Error('환율을 가져오지 못했습니다. 잠시 뒤 다시 시도하세요.');
+  if (!/^\d{4}-\d\d-\d\d$/.test(s.date)) throw new Error('매도일을 확인하세요.');
+  return s;
+}
+
+function afterTrade() {
+  save('holdings', holdings); save('sales', sales);
+  if (holdings.length) record(); else { delete history[dayKey(new Date())]; save('history', history); }
+  drawHoldings(); drawSales();
+}
+
+$('#sellForm').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target;
+  run(e.submitter, async () => {
+    const v = Object.fromEntries(new FormData(f));
+    const h = holdings.find(x => x.id === v.id);
+    if (!h) throw new Error('매도할 종목을 선택하세요.');
+    if (Number(v.qty) > h.qty) throw new Error('보유수(' + h.qty + '주)보다 많이 팔 수 없습니다.');
+    if (h.market === 'US' && !fx) await refreshPrices();
+    const s = cleanSale({ ...h, ...v, id: h.id, holding: h.id, key: Date.now() + Math.random().toString(36).slice(2),
+      buy: h.buy, fx: h.market === 'US' ? fx : 1 });
+    if (!confirm(`${s.name} ${s.qty}주를 ${money(s.sell, currency(s))}에 판 것으로 기록할까요?`)) return;
+    sales.push(s);
+    h.qty = Number((h.qty - s.qty).toFixed(6));
+    if (h.qty <= 0) holdings = holdings.filter(x => x !== h);
+    afterTrade();
+    f.reset(); drawSales();
+  });
+};
+
+// 매도 취소: 수량을 보유주식으로 되돌린다 (구매가가 다르면 평균)
+$('#sales').onclick = e => {
+  const s = sales.find(x => x.key === e.target.dataset.undo);
+  if (!s || !confirm(s.name + ' ' + s.qty + '주 매도 기록을 취소하고 보유주식으로 되돌릴까요?')) return;
+  const h = holdings.find(x => x.id === s.holding) || holdings.find(x => x.market === s.market && x.code === s.code);
+  if (h) {
+    const qty = Number((h.qty + s.qty).toFixed(6));
+    h.buy = (h.buy * h.qty + s.buy * s.qty) / qty;
+    h.qty = qty;
+  } else holdings.push({ id: s.holding, name: s.name, market: s.market, code: s.code, qty: s.qty, buy: s.buy, manual: 0 });
+  sales = sales.filter(x => x !== s);
+  afterTrade();
+};
+
+/* ---------- 뉴스 ---------- */
+
+// 야후의 영어 업종명 → 한글 검색어
+const INDUSTRY = {
+  'Semiconductors':'반도체', 'Semiconductor Equipment & Materials':'반도체 장비', 'Consumer Electronics':'스마트폰 가전',
+  'Electrical Equipment & Parts':'2차전지', 'Internet Content & Information':'인터넷 플랫폼', 'Auto Manufacturers':'자동차 산업',
+  'Auto Parts':'자동차 부품', 'Biotechnology':'바이오 산업', 'Drug Manufacturers - General':'제약 산업',
+  'Drug Manufacturers - Specialty & Generic':'제약 산업', 'Banks - Regional':'은행 업계', 'Banks - Diversified':'은행 업계',
+  'Insurance - Life':'보험 업계', 'Insurance - Diversified':'보험 업계', 'Capital Markets':'증권 업계', 'Steel':'철강 산업',
+  'Chemicals':'화학 산업', 'Specialty Chemicals':'화학 소재', 'Aerospace & Defense':'방위산업', 'Marine Shipping':'해운업',
+  'Airlines':'항공업계', 'Engineering & Construction':'건설업계', 'Software - Infrastructure':'소프트웨어 산업',
+  'Software - Application':'소프트웨어 산업', 'Electronic Gaming & Multimedia':'게임 산업', 'Entertainment':'엔터테인먼트 산업',
+  'Telecom Services':'통신업계', 'Oil & Gas Refining & Marketing':'정유업계', 'Oil & Gas Integrated':'국제유가 석유업계'
+};
+const SECTOR = { 'Technology':'IT 산업', 'Financial Services':'금융업계', 'Healthcare':'헬스케어 산업', 'Industrials':'산업재 업계',
+  'Consumer Cyclical':'소비 경기', 'Consumer Defensive':'유통 식품업계', 'Energy':'에너지 산업', 'Basic Materials':'원자재 시장',
+  'Communication Services':'미디어 통신업계', 'Utilities':'전력 산업', 'Real Estate':'부동산 시장' };
+// 업종 분류만으로는 어긋나는 종목
+const FIXED = { '005930.KS':'반도체', '005935.KS':'반도체' };
+
+async function lookupIndustry(h) {
+  const key = symbol(h);
+  if (industries[key] !== undefined) return;
+  if (FIXED[key]) { industries[key] = FIXED[key]; return; }
+  try {
+    const j = JSON.parse(await get('https://query1.finance.yahoo.com/v1/finance/search?quotesCount=5&newsCount=0&q=' + encodeURIComponent(key)));
+    const q = j.quotes.find(x => x.symbol === key) || {};
+    industries[key] = INDUSTRY[q.industry] || SECTOR[q.sector] || '';
+  } catch (e) { /* 다음 새로고침 때 다시 시도 */ }
+}
+
+const feed = path => 'https://news.google.com/rss/' + path + 'hl=ko&gl=KR&ceid=KR:ko';
+const searchFeed = q => feed('search?q=' + encodeURIComponent(q + ' when:2d') + '&');
+
+async function readFeed(url, group) {
+  const doc = new DOMParser().parseFromString(await get(url), 'text/xml');
+  if (!doc.querySelector('channel')) throw new Error('bad feed');
+  return [...doc.querySelectorAll('item')].map(it => {
+    const t = k => it.querySelector(k)?.textContent || '';
+    return { name: group, title: t('title'), link: t('link'), source: t('source'), date: Date.parse(t('pubDate')) || 0 };
+  }).sort((a, b) => b.date - a.date).slice(0, 10);
+}
+
+const names = () => [...new Set(holdings.map(h => h.name))];
+const topics = () => [...new Set(holdings.map(h => industries[symbol(h)]).filter(Boolean))];
+
+async function collectNews() {
+  const failed = [], next = { at: Date.now(), items: [], industry: [], economy: [] };
+  // 한 건씩 차례로 요청 (동시에 보내면 차단될 수 있음). 실패하면 이전 뉴스 유지
+  const add = async (list, url, group) => {
+    try { next[list].push(...await readFeed(url, group)); }
+    catch (e) { failed.push(group); next[list].push(...(news[list] || []).filter(x => x.name === group)); }
+  };
+  for (const h of holdings) await lookupIndustry(h);
+  save('industries', industries);
+  for (const n of names()) await add('items', searchFeed('"' + n + '"'), n);
+  for (const t of topics()) await add('industry', searchFeed(t), t);
+  await add('economy', feed('headlines/section/topic/BUSINESS?'), '경제 주요 뉴스');
+  if (failed.length) next.at = news.at;
+  news = next;
+  save('news', news);
+  drawNews();
+  if (failed.length) $('#msg').textContent = '뉴스를 가져오지 못한 항목: ' + failed.join(', ');
+}
+
+function drawNews() {
+  $('#newsAt').textContent = news.at ? '마지막 수집: ' + new Date(news.at).toLocaleString('ko-KR') : '아직 수집한 뉴스가 없습니다.';
+  for (const b of $('#newsKind').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.kind === kind);
+  const today = new Date().toDateString();
+  const list = { company: news.items, industry: news.industry || [], economy: news.economy || [] }[kind];
+  const groups = { company: names(), industry: topics(), economy: ['경제 주요 뉴스'] }[kind];
+  const related = g => kind === 'industry' ? ` <span class="sub">${esc(holdings.filter(h => industries[symbol(h)] === g).map(h => h.name).join(', '))}</span>` : '';
+  $('#newsList').innerHTML = groups.map(g => `<div class="card"><b>${esc(g)}</b>${related(g)}` + (list.filter(x => x.name === g).map(x => `<p>
+      ${new Date(x.date).toDateString() === today ? '🆕 ' : ''}<a href="${/^https:\/\//.test(x.link) ? esc(x.link) : '#'}">${esc(x.title)}</a><br>
+      <span class="sub">${esc(x.source)} · ${new Date(x.date).toLocaleString('ko-KR')}</span></p>`).join('')
+      || '<p class="sub">수집된 뉴스가 없습니다. "지금 새로고침"을 눌러 주세요.</p>') + '</div>').join('')
+    || `<div class="card sub">${kind === 'industry' && holdings.length ? '자동으로 알 수 있는 산업이 없습니다. 위에서 검색어를 직접 입력하세요.' : '보유 종목을 먼저 추가하세요.'}</div>`;
+  $('#keywords').hidden = kind !== 'industry' || !holdings.length;
+  $('#kwForm').innerHTML = holdings.map(h => `<p class="row"><span>${esc(h.name)}</span><input data-key="${esc(symbol(h))}" value="${esc(industries[symbol(h)] || '')}" maxlength="30" placeholder="예: 반도체"></p>`).join('')
+    + '<button type="submit">저장하고 다시 수집</button>';
+}
+
+$('#newsKind').onclick = e => { if (e.target.dataset.kind) { kind = e.target.dataset.kind; drawNews(); } };
+$('#kwForm').onsubmit = e => {
+  e.preventDefault();
+  for (const i of e.target.querySelectorAll('input')) industries[i.dataset.key] = i.value.trim();
+  save('industries', industries);
+  $('#keywords').open = false;
+  run($('#refresh'), collectNews);
+};
+
+async function run(button, fn) {
+  $('#msg').textContent = '';
+  if (button) button.disabled = true;
+  try { await fn(); }
+  catch (e) { $('#msg').textContent = e.message || String(e); }
+  finally { if (button) button.disabled = false; }
+}
+
+// 오늘 아직 수집하지 않았거나, 뉴스가 없는 종목이 있으면 자동 수집
+const stale = () => holdings.length && (!news.at || !news.economy || new Date(news.at).toDateString() !== new Date().toDateString()
+  || holdings.some(h => !news.items.some(x => x.name === h.name)));
+
+$('#tabs').onclick = e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); };
+function showTab(tab) {
+  for (const b of $('#tabs').children) b.setAttribute('aria-selected', b.dataset.tab === tab);
+  for (const s of document.querySelectorAll('section')) s.hidden = s.id !== tab;
+  $('#msg').textContent = '';
+  if (tab === 'asset') drawAsset();
+  if (tab === 'sell') drawSales();
+  if (tab === 'news') { drawNews(); if (stale()) run($('#refresh'), collectNews); }
+}
+
+$('#list').onclick = e => {
+  const { edit, del, sell } = e.target.dataset;
+  if (sell) { showTab('sell'); $('#sellForm').elements.id.value = sell; return; }
+  const h = holdings.find(x => x.id === (edit || del));
+  if (!h) return;
+  if (del) {
+    if (confirm(h.name + ' 종목을 삭제할까요?')) {
+      holdings = holdings.filter(x => x.id !== del);
+      save('holdings', holdings); drawHoldings(); record();
+      if (!holdings.length) { delete history[dayKey(new Date())]; save('history', history); }
+    }
+    return;
+  }
+  const f = $('#form');
+  editing = h.id;
+  picked = null; $('#picks').innerHTML = '';
+  $('#formTitle').textContent = '종목 수정';
+  for (const k of ['name', 'qty', 'buy']) f.elements[k].value = h[k];
+  for (const k of ['manual', 'target', 'stop']) f.elements[k].value = h[k] || '';
+  f.scrollIntoView({ behavior:'smooth' });
+};
+
+// 입력값 검사 (폼 저장과 백업 복원이 함께 사용)
+function clean(v) {
+  const h = { id: String(v.id || Date.now() + Math.random().toString(36).slice(2)),
+    name: String(v.name || '').trim().slice(0, 40), market: String(v.market),
+    code: String(v.code || '').trim().toUpperCase(), qty: Number(v.qty), buy: Number(v.buy), manual: Number(v.manual) || 0,
+    target: Number(v.target) || 0, stop: Number(v.stop) || 0 };
+  if (!h.name) throw new Error('종목명을 입력하세요.');
+  if (!['KRX', 'KOSDAQ', 'US'].includes(h.market)) throw new Error('시장을 선택하세요.');
+  if (!/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(h.code)) throw new Error('종목코드를 확인하세요.');
+  if (!(h.qty > 0) || !(h.buy > 0) || h.manual < 0 || h.target < 0 || h.stop < 0) throw new Error('보유수와 가격은 0보다 커야 합니다.');
+  if (h.target && h.stop && h.stop >= h.target) throw new Error('손절가는 목표가보다 낮아야 합니다.');
+  return h;
+}
+
+$('#form').onreset = () => { editing = ''; picked = null; clearTimeout(timer); $('#picks').innerHTML = ''; $('#formTitle').textContent = '종목 추가'; };
+$('#form').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target;
+  run(e.submitter, async () => {
+    const v = Object.fromEntries(new FormData(f));
+    const found = await resolve(v.name.trim());
+    const h = clean({ ...v, name: found.name, market: found.market, code: found.code, id: editing });
+    const i = holdings.findIndex(x => x.id === h.id);
+    if (i < 0) holdings.push(h); else holdings[i] = h;
+    save('holdings', holdings); drawHoldings(); f.reset();
+    await refreshPrices();
+  });
+};
+
+$('#prices').onclick = e => run(e.target, refreshPrices);
+$('#assetRefresh').onclick = e => run(e.target, refreshPrices);
+$('#range').onclick = e => { if (e.target.dataset.days !== undefined) { days = Number(e.target.dataset.days); drawHistory(); } };
+$('#refresh').onclick = e => run(e.target, collectNews);
+
+$('#export').onclick = () => {
+  const text = JSON.stringify({ holdings, history, sales });
+  $('#backup').value = text; Android.copy(text);
+  $('#msg').textContent = '백업 문자를 복사했습니다.';
+};
+$('#import').onclick = () => run(null, async () => {
+  let list;
+  try { list = JSON.parse($('#backup').value); } catch (e) { throw new Error('백업 문자가 올바르지 않습니다.'); }
+  const saved = Array.isArray(list) ? null : list && list.history;
+  if (!Array.isArray(list)) list = list && list.holdings;
+  if (!Array.isArray(list)) throw new Error('백업 문자가 올바르지 않습니다.');
+  const next = list.map(clean);
+  const nextSales = (JSON.parse($('#backup').value).sales || []).map(cleanSale);
+  if (!confirm('현재 내역을 백업 내용(' + next.length + '종목)으로 바꿀까요?')) return;
+  holdings = next; save('holdings', holdings); drawHoldings();
+  sales = nextSales; save('sales', sales);
+  if (saved) {
+    history = Object.fromEntries(Object.entries(saved)
+      .filter(([k, d]) => /^\d{4}-\d\d-\d\d$/.test(k) && Number.isFinite(d?.v) && Number.isFinite(d?.c))
+      .map(([k, d]) => [k, { v: d.v, c: d.c }]));
+    save('history', history);
+  }
+  await refreshPrices();
+});
+
+$('#newsList').onclick = e => {
+  const a = e.target.closest('a');
+  if (a) { e.preventDefault(); Android.open(a.getAttribute('href')); }
+};
+
+let claudeUrl = '';
+$('#anaForm').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const q = `${f.company.value.trim()} 기업 분석해줘. 투자 지식 수준: ${f.level.value}` + (f.question.value ? `. 특히 궁금한 점: ${f.question.value}` : '');
+  claudeUrl = 'https://claude.ai/new?q=' + encodeURIComponent(q);
+  $('#ask').hidden = false;
+  $('#question').value = q;
+  Android.copy(q);
+  Android.open(claudeUrl);
+};
+$('#open').onclick = () => Android.open(claudeUrl);
+
+drawHoldings();
+if (holdings.length) run(null, refreshPrices);
+// 앱이 켜져 있는 동안 5분마다 시세 확인 (목표가·손절가 표시용)
+setInterval(() => { if (holdings.length && !document.hidden) refreshPrices().catch(() => {}); }, 5 * 60000);
+</script>
+</body>
+</html>
