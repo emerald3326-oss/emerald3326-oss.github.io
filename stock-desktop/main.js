@@ -2,7 +2,7 @@ const { app, BrowserWindow, Menu, clipboard, ipcMain, net, shell } = require('el
 const fs = require('fs');
 const path = require('path');
 // 기본 브랜치에 반영하면 GitHub Pages 에 게시되고, 앱은 다음 실행 때 그 화면을 받아 쓴다.
-const REMOTE = 'https://emerald3326-oss.github.io/username.github.io/stock-android/assets/index.html';
+const REMOTE = 'https://emerald3326-oss.github.io/stock-android/assets/index.html';
 
 // 최신 화면 → 지난번에 받은 화면 → 설치할 때 들어 있던 화면
 async function page() {

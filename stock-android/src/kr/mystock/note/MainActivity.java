@@ -27,7 +27,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     // 기본 브랜치에 반영하면 GitHub Pages 에 게시되고, 앱은 다음 실행 때 그 화면을 받아 쓴다.
     private static final String REMOTE =
-            "https://emerald3326-oss.github.io/username.github.io/stock-android/assets/index.html";
+            "https://emerald3326-oss.github.io/stock-android/assets/index.html";
     private WebView web;
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
 
