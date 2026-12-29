@@ -24,9 +24,6 @@
   .up { color:var(--up); } .down { color:var(--down); }
   .nums { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:8px; font-variant-numeric:tabular-nums; }
   .nums b { display:block; font-size:15px; }
-  .report { overflow-x:auto; }
-  .report table { border-collapse:collapse; font-size:14px; }
-  .report th, .report td { border:1px solid var(--line); padding:5px 8px; }
   #msg { color:var(--up); min-height:1.6em; }
   a { color:var(--accent); }
   @media (max-width:520px) { .nums { grid-template-columns:repeat(2,1fr); } }
@@ -78,12 +75,14 @@
         <select name="level"><option>초보</option><option>중급</option><option>고급</option></select>
       </div>
       <p><input name="question" placeholder="특히 궁금한 점 (선택)" style="width:100%" maxlength="500"></p>
-      <button type="submit" id="run">앱에서 분석 (API)</button>
-      <button type="button" class="ghost" id="copy">Claude 앱에서 분석</button>
-      <div class="sub">앱에서 분석하면 몇 분 걸릴 수 있고 API 요금이 듭니다.</div>
+      <button type="submit">Claude 앱에서 분석</button>
+      <div class="sub">내 기업분석 스킬이 있는 Claude로 질문을 보냅니다.</div>
     </form>
-    <div id="reports" class="card" hidden></div>
-    <article id="report" class="card report" hidden></article>
+    <div id="ask" class="card" hidden>
+      <textarea id="question" rows="3" style="width:100%" readonly></textarea>
+      <p><a id="open" rel="noopener">Claude 열기 ↗</a></p>
+      <div class="sub">입력창이 비어 있으면 위 문장을 복사해 붙여넣으세요.</div>
+    </div>
   </section>
 </main>
 <script>
@@ -101,33 +100,6 @@ async function run(button, fn) {
   try { await fn(); }
   catch (e) { $('#msg').textContent = e.message || String(e); }
   finally { if (button) button.disabled = false; }
-}
-
-/* 간단한 마크다운 표시 (모든 내용은 먼저 escape) */
-function inline(s) {
-  return esc(s)
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" rel="noopener">$1</a>')
-    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-}
-function markdown(src) {
-  const lines = src.split('\n'), out = [];
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    let m;
-    if (l.startsWith('|')) {
-      const rows = [];
-      while (i < lines.length && lines[i].startsWith('|')) rows.push(lines[i++]);
-      i--;
-      out.push('<table>' + rows.filter(r => !/^\|[\s:|-]+$/.test(r)).map((r, n) => {
-        const t = n ? 'td' : 'th';
-        return '<tr>' + r.replace(/^\||\|\s*$/g, '').split('|').map(c => `<${t}>${inline(c.trim())}</${t}>`).join('') + '</tr>';
-      }).join('') + '</table>');
-    } else if ((m = l.match(/^(#{1,4})\s+(.*)/))) out.push(`<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`);
-    else if ((m = l.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/))) out.push('<div>• ' + inline(m[1]) + '</div>');
-    else if (l.startsWith('>')) out.push('<blockquote>' + inline(l.slice(1)) + '</blockquote>');
-    else if (l.trim()) out.push('<p>' + inline(l) + '</p>');
-  }
-  return out.join('');
 }
 
 const money = (v, cur) => v === null ? '-' : new Intl.NumberFormat('ko-KR', { style:'currency', currency:cur }).format(v);
@@ -167,24 +139,12 @@ function drawNews(n) {
   }).join('') || '<div class="card sub">보유 종목을 먼저 추가하세요.</div>';
 }
 
-function drawReports(list) {
-  $('#reports').hidden = !list.length;
-  $('#reports').innerHTML = '<b>지난 분석</b>' + list.map(r =>
-    `<div><a href="#" target="_self" data-report="${esc(r.id)}">${esc(r.company)}</a> <span class="sub">${new Date(r.date).toLocaleDateString('ko-KR')}</span></div>`).join('');
-}
-function showReport(text) {
-  $('#report').hidden = false;
-  $('#report').innerHTML = markdown(text);
-  $('#report').scrollIntoView({ behavior:'smooth' });
-}
-
 $('#tabs').onclick = e => {
   const tab = e.target.dataset.tab;
   if (!tab) return;
   for (const b of $('#tabs').children) b.setAttribute('aria-selected', b.dataset.tab === tab);
   for (const s of document.querySelectorAll('section')) s.hidden = s.id !== tab;
   if (tab === 'news') run(null, async () => drawNews(await call('getNews')));
-  if (tab === 'ana') run(null, async () => drawReports(await call('getReports')));
 };
 
 $('#list').onclick = e => {
@@ -222,28 +182,12 @@ $('#refresh').onclick = e => run(e.target, async () => {
 $('#anaForm').onsubmit = e => {
   e.preventDefault();
   const f = e.target.elements;
-  run($('#run'), async () => {
-    $('#report').hidden = false;
-    $('#report').textContent = '분석 중입니다. 최신 공시와 실적을 검색하고 있어요…';
-    try {
-      showReport(await call('analyze', f.company.value, f.level.value, f.question.value));
-      drawReports(await call('getReports'));
-    } catch (err) { $('#report').hidden = true; throw err; }
-  });
-};
-
-$('#copy').onclick = () => {
-  const f = $('#anaForm').elements;
-  if (!f.company.value.trim()) return f.company.reportValidity();
   const q = `${f.company.value.trim()} 기업 분석해줘. 투자 지식 수준: ${f.level.value}` + (f.question.value ? `. 특히 궁금한 점: ${f.question.value}` : '');
-  window.open('https://claude.ai/new?q=' + encodeURIComponent(q), '_blank', 'noopener');
-};
-
-$('#reports').onclick = e => {
-  const id = e.target.dataset.report;
-  if (!id) return;
-  e.preventDefault();
-  run(null, async () => showReport(await call('getReport', id)));
+  const url = 'https://claude.ai/new?q=' + encodeURIComponent(q);
+  $('#ask').hidden = false;
+  $('#question').value = q;
+  $('#open').href = url;
+  window.open(url, '_blank', 'noopener');
 };
 
 run(null, async () => drawHoldings(await call('getHoldings')));

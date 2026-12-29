@@ -3,12 +3,10 @@
  * 설정 방법은 README.md 참고. 웹 앱은 반드시 "액세스 권한: 나만"으로 배포하세요.
  */
 
-const MODEL = 'claude-opus-5-6';
 const MARKETS = ['KRX', 'KOSDAQ', 'NASDAQ', 'NYSE', 'NYSEARCA'];
 const SHEETS = {
   holdings: ['id', '종목명', '시장', '종목코드', '보유수', '구매가', '자동시세', '직접입력가'],
-  news: ['수집시각', '종목명', '제목', '언론사', '링크', '게시시각'],
-  reports: ['id', '작성시각', '기업명', '본문']
+  news: ['수집시각', '종목명', '제목', '언론사', '링크', '게시시각']
 };
 const NEWS_KEEP_DAYS = 14;
 
@@ -165,84 +163,4 @@ function getNews() {
     .map(r => ({ name: String(r[1]), title: String(r[2]), source: String(r[3]), link: String(r[4]), date: new Date(r[5]).getTime() }))
     .sort((a, b) => b.date - a.date);
   return { at: at, items: items };
-}
-
-/* ---------- 기업분석 (내 스킬 + Claude API) ---------- */
-
-function getReports() {
-  return rows_('reports').reverse().slice(0, 30)
-    .map(r => ({ id: String(r[0]), date: new Date(r[1]).getTime(), company: String(r[2]) }));
-}
-
-function getReport(id) {
-  const r = rows_('reports').find(x => String(x[0]) === String(id));
-  if (!r) throw new Error('보고서를 찾을 수 없습니다.');
-  return r.slice(3).join('');
-}
-
-function analyze(company, level, question) {
-  company = text_(company, 60);
-  if (!company) throw new Error('기업명 또는 종목코드를 입력하세요.');
-  const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
-  if (!key) throw new Error('API 키가 없습니다. 스크립트 속성에 ANTHROPIC_API_KEY를 추가하거나 "Claude 앱에서 분석" 버튼을 쓰세요.');
-  if (typeof SKILL_PROMPT === 'undefined') throw new Error('Skill.gs 파일이 없습니다. README의 3단계를 확인하세요.');
-
-  const today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
-  let ask = '기업 분석해줘: ' + company + '\n분석 기준일: ' + today + '\n투자 지식 수준: ' + text_(level, 4);
-  if (question) ask += '\n특히 궁금한 점: ' + text_(question, 500);
-  const messages = [{ role: 'user', content: ask }];
-  let content = [], res;
-
-  // 서버 검색이 길어지면 pause_turn 으로 끊기므로 이어서 요청
-  for (let turn = 0; turn < 3; turn++) {
-    res = callClaude_(key, messages);
-    content = content.concat(res.content);
-    if (res.stop_reason !== 'pause_turn') break;
-    messages.push({ role: 'assistant', content: res.content });
-  }
-  if (res.stop_reason === 'refusal') throw new Error('Claude가 이 요청에는 답할 수 없다고 응답했습니다.');
-
-  const sources = {};
-  let body = '';
-  content.filter(b => b.type === 'text').forEach(b => {
-    body += b.text;
-    (b.citations || []).forEach(c => { if (c.url) sources[c.url] = c.title || c.url; });
-  });
-  if (!body) throw new Error('분석 결과가 비어 있습니다. 다시 시도하세요.');
-  if (res.stop_reason !== 'end_turn') body += '\n\n> ⚠ 분석이 끝까지 작성되지 않았습니다 (' + res.stop_reason + ').';
-  const links = Object.keys(sources);
-  if (links.length) body += '\n\n## 검색 출처\n' + links.map(u => '- [' + sources[u].replace(/[\[\]]/g, '') + '](' + u + ')').join('\n');
-
-  // 셀 글자 수 제한(5만 자) 때문에 나눠서 저장
-  const chunks = body.match(/[\s\S]{1,45000}/g).map(c => "'" + c);
-  withLock_(() => sheet_('reports').appendRow([Utilities.getUuid(), new Date(), company].concat(chunks)));
-  return body;
-}
-
-function callClaude_(key, messages) {
-  const r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-    method: 'post',
-    contentType: 'application/json',
-    muteHttpExceptions: true,
-    headers: {
-      'x-api-key': key,
-      'anthropic-version': '2023-06-01',
-      'anthropic-beta': 'server-side-fallback-2026-07-01'
-    },
-    payload: JSON.stringify({
-      model: MODEL,
-      max_tokens: 16000,
-      thinking: { type: 'adaptive' },
-      output_config: { effort: 'medium' },
-      fallbacks: 'default',
-      system: SKILL_PROMPT,
-      tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 8 }],
-      messages: messages
-    })
-  });
-  const data = JSON.parse(r.getContentText());
-  if (r.getResponseCode() !== 200) {
-    throw new Error('Claude API 오류 ' + r.getResponseCode() + ': ' + (data.error && data.error.message));
-  }
-  return data;
 }
