@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseio.com https://*.firebasedatabase.app">
 <style>
-  :root { --bg:#f5f6f8; --card:#fff; --ink:#1b1f27; --sub:#6b7280; --line:#e5e7eb; --accent:#2457d6; --up:#d92d20; --down:#1d5fd1; }
+  :root { --bg:#fff0f6; --card:#fff; --ink:#1b1f27; --sub:#6b7280; --line:#f6cfe0; --accent:#d6336c; --up:#d92d20; --down:#1d5fd1; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; background:var(--bg); color:var(--ink); line-height:1.6; }
   header { padding:16px 16px 0; max-width:860px; margin:auto; }
@@ -371,14 +371,14 @@ function drawHistory() {
   const y = v => T + (max - v) / (max - min) * (H - T - B);
   const unit = max >= 1e8 ? [1e8, '억'] : [1e4, '만'];
   const line = (f, color) => `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${keys.map(k => x(k).toFixed(1) + ',' + y(history[k][f]).toFixed(1)).join(' ')}"/>`;
-  $('#chart').innerHTML = `<p class="sub" style="margin:4px 0"><span class="key" style="background:#2a78d6"></span>총 자산 &nbsp; <span class="key" style="background:#eb6834"></span>매입금액</p>
+  $('#chart').innerHTML = `<p class="sub" style="margin:4px 0"><span class="key" style="background:#d6336c"></span>총 자산 &nbsp; <span class="key" style="background:#2a78d6"></span>매입금액</p>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="총 자산과 매입금액 변화 그래프">
-    ${[0, 0.5, 1].map(f => { const v = min + (max - min) * f; return `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e5e7eb"/>
+    ${[0, 0.5, 1].map(f => { const v = min + (max - min) * f; return `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#f6cfe0"/>
       <text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#6b7280">${(v / unit[0]).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit[1]}</text>`; }).join('')}
     <text x="${L}" y="${H - 6}" font-size="10" fill="#6b7280">${keys[0].slice(5)}</text>
     <text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="#6b7280">${keys.at(-1).slice(5)}</text>
     <line id="cross" y1="${T}" y2="${H - B}" stroke="#6b7280" visibility="hidden"/>
-    ${line('c', '#eb6834')}${line('v', '#2a78d6')}</svg>
+    ${line('c', '#2a78d6')}${line('v', '#d6336c')}</svg>
     <div id="tip" class="sub">그래프를 누르면 그날의 값이 표시됩니다.</div>`;
   const svg = $('#chart svg');
   svg.onpointermove = svg.onpointerdown = e => {
