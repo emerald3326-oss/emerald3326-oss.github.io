@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="app" content="my-stock-note">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseio.com https://*.firebasedatabase.app">
 <style>
   :root { --bg:#f5f6f8; --card:#fff; --ink:#1b1f27; --sub:#6b7280; --line:#e5e7eb; --accent:#2457d6; --up:#d92d20; --down:#1d5fd1; }
   * { box-sizing:border-box; }
@@ -76,6 +76,20 @@
       <p><button type="submit">저장</button> <button type="reset" class="ghost">취소</button></p>
       <div class="sub">현재가는 야후 파이낸스 시세(지연될 수 있음)이며, 직접 입력하면 그 값이 우선합니다.</div>
     </form>
+    <details class="card"><summary>자동 동기화 <span id="syncState" class="sub"></span></summary>
+      <form id="login">
+        <p class="sub">휴대폰과 컴퓨터에 같은 값을 입력하면 자료가 함께 바뀝니다. 비밀번호는 저장하지 않습니다.</p>
+        <div class="grid">
+          <input name="db" placeholder="데이터베이스 URL (https://...)" required style="grid-column:1/-1">
+          <input name="key" placeholder="웹 API 키" required style="grid-column:1/-1">
+          <input name="email" type="email" placeholder="이메일" required>
+          <input name="password" type="password" placeholder="비밀번호" required>
+        </div>
+        <p><button type="submit">로그인하고 동기화</button></p>
+      </form>
+      <div id="account" hidden><p id="who" class="sub"></p>
+        <button type="button" id="syncNow">지금 동기화</button> <button type="button" id="logout" class="ghost">로그아웃</button></div>
+    </details>
     <details class="card"><summary>백업 · 복원</summary>
       <p class="sub">앱을 지우면 내역도 지워집니다. 백업 문자를 복사해 메모 앱 등에 보관하세요.</p>
       <textarea id="backup" rows="4" style="width:100%" placeholder="복원할 백업 문자를 붙여넣으세요"></textarea>
@@ -141,7 +155,8 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
-const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const SYNCED = ['holdings', 'sales', 'history', 'industries'];
+const save = (k, v) => { localStorage.setItem(k, JSON.stringify(v)); if (SYNCED.includes(k)) scheduleSync(); };
 let prev = load('prev', {}), fx = load('fx', 0), history = load('history', {}), days = 30, sales = load('sales', []), industries = load('industries', {}), kind = 'company';
 let holdings = load('holdings', []), prices = load('prices', {}), news = load('news', { at: null, items: [] }), editing = '';
 
@@ -668,7 +683,151 @@ $('#anaForm').onsubmit = e => {
 };
 $('#open').onclick = () => Android.open(claudeUrl);
 
+/* ---------- 자동 동기화 (Firebase 로그인 + Realtime Database) ---------- */
+
+let account = load('account', null), syncTimer = null, syncing = false, again = false;
+let token = '', tokenUntil = 0;
+
+// 키 순서와 상관없이 내용이 같은지 비교
+const canon = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x)
+  ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
+const byId = (list, id) => Object.fromEntries(list.map(x => [x[id], x]));
+
+// 3방향 병합: 마지막 동기화 이후 이 기기에서 바꾼 항목은 이 기기 값, 나머지는 서버 값
+function merge(base, mine, theirs) {
+  const out = {};
+  for (const k of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
+    const v = canon(mine[k]) !== canon(base[k]) ? mine[k] : theirs[k];
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+// 저장 형태(목록 → 항목별)로 변환. 서버에서 온 값은 입력값과 같은 검사를 거친다
+function pack(d) {
+  const valid = (list, fn) => (list || []).flatMap(x => { try { return [fn(x)]; } catch (e) { return []; } });
+  return {
+    holdings: byId(valid(d.holdings, clean), 'id'),
+    sales: byId(valid(d.sales, cleanSale), 'key'),
+    history: Object.fromEntries(Object.entries(d.history || {}).filter(([k, x]) => /^\d{4}-\d\d-\d\d$/.test(k) && Number.isFinite(x?.v) && Number.isFinite(x?.c))),
+    industries: Object.fromEntries(Object.entries(d.industries || {}).filter(([, x]) => typeof x === 'string'))
+  };
+}
+const unpack = m => ({ holdings: Object.values(m.holdings), sales: Object.values(m.sales), history: m.history, industries: m.industries });
+
+async function request(url, options) {
+  const res = await fetch(url, { cache: 'no-store', ...options });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(body?.error?.message || body?.error || 'HTTP ' + res.status);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+async function idToken() {
+  if (token && Date.now() < tokenUntil) return token;
+  const j = await request('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(account.key),
+    { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: account.refresh }) });
+  account.refresh = j.refresh_token; save('account', account);
+  tokenUntil = Date.now() + (j.expires_in - 60) * 1000;
+  return token = j.id_token;
+}
+
+async function sync() {
+  if (!account) return;
+  if (syncing) { again = true; return; }
+  syncing = true;
+  const user = account;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const url = `${user.db}/stock/${encodeURIComponent(user.uid)}.json?auth=${encodeURIComponent(await idToken())}`;
+      const remote = await request(url);
+      if (account !== user) return;
+      const theirs = pack(remote ? JSON.parse(remote.data) : {});
+      // 여기부터 화면 반영까지는 await 없이 처리 (그 사이 입력이 사라지지 않게)
+      const base = load('base', {}), mine = pack({ holdings, sales, history, industries });
+      const next = {};
+      for (const k of SYNCED) next[k] = merge(base[k] || {}, mine[k], theirs[k]);
+      if (canon(next) !== canon(mine)) apply(unpack(next));
+      if (canon(next) !== canon(theirs)) {
+        try {
+          await request(url, { method: 'PUT', body: JSON.stringify({ rev: (remote?.rev || 0) + 1, data: JSON.stringify(unpack(next)) }) });
+        } catch (e) {
+          // 다른 기기가 먼저 저장했으면 다시 읽어서 합친다
+          if ((e.status === 400 || e.status === 401) && attempt < 2) continue;
+          throw e;
+        }
+      }
+      if (account !== user) return;
+      localStorage.setItem('base', JSON.stringify(next));
+      break;
+    }
+    $('#syncState').textContent = '· ' + new Date().toLocaleTimeString('ko-KR') + ' 동기화됨';
+  } catch (e) {
+    $('#syncState').textContent = '· 동기화 실패 (' + e.message + ')';
+  } finally {
+    syncing = false;
+    if (again) { again = false; scheduleSync(); }
+  }
+}
+
+function apply(d) {
+  const added = d.holdings.some(h => !holdings.some(x => x.code === h.code && x.market === h.market));
+  ({ holdings, sales, history, industries } = d);
+  for (const k of SYNCED) localStorage.setItem(k, JSON.stringify(d[k]));
+  drawHoldings(); drawAsset(); drawSales(); drawNews();
+  if (added) refreshPrices().catch(() => {});
+}
+
+function scheduleSync() {
+  if (!account) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(sync, 1500);
+}
+
+function drawAccount() {
+  $('#login').hidden = !!account;
+  $('#account').hidden = !account;
+  if (account) $('#who').textContent = account.email + ' 계정으로 동기화 중';
+  else $('#syncState').textContent = '· 꺼짐';
+}
+
+$('#login').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target;
+  run(e.submitter, async () => {
+    const db = f.elements.db.value.trim().replace(/\/+$/, ''), key = f.elements.key.value.trim(), email = f.elements.email.value.trim();
+    if (!/^https:\/\/[a-z0-9.-]+\.(firebaseio\.com|firebasedatabase\.app)$/.test(db)) throw new Error('데이터베이스 URL을 확인하세요.');
+    let j;
+    try {
+      j = await request('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(key),
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: f.elements.password.value, returnSecureToken: true }) });
+    } catch (err) { throw new Error('로그인 실패: ' + (err.message.includes('API key') ? '웹 API 키를 확인하세요.' : '이메일·비밀번호를 확인하세요. (' + err.message + ')')); }
+    account = { db, key, email, uid: j.localId, refresh: j.refreshToken };
+    token = j.idToken; tokenUntil = Date.now() + (j.expiresIn - 60) * 1000;
+    localStorage.removeItem('base');
+    save('account', account);
+    f.elements.password.value = '';
+    drawAccount();
+    await sync();
+  });
+};
+$('#syncNow').onclick = e => run(e.target, sync);
+$('#logout').onclick = () => {
+  account = null; token = '';
+  localStorage.removeItem('account'); localStorage.removeItem('base');
+  drawAccount();
+};
+
+// 켜져 있는 동안 15초마다, 그리고 화면으로 돌아올 때 확인
+setInterval(() => { if (!document.hidden) sync(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+
+drawAccount();
 drawHoldings();
+sync();
 if (holdings.length) run(null, refreshPrices);
 // 앱이 켜져 있는 동안 5분마다 시세 확인 (목표가·손절가 표시용)
 setInterval(() => { if (holdings.length && !document.hidden) refreshPrices().catch(() => {}); }, 5 * 60000);
