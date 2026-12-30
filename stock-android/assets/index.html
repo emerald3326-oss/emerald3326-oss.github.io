@@ -74,7 +74,7 @@
       </div>
       <div id="picks"></div>
       <p><button type="submit">저장</button> <button type="reset" class="ghost">취소</button></p>
-      <div class="sub">현재가는 야후 파이낸스 시세(지연될 수 있음)이며, 직접 입력하면 그 값이 우선합니다.</div>
+      <div class="sub">현재가는 네이버 증권 시세(10초마다 갱신)이며, 직접 입력하면 그 값이 우선합니다.</div>
     </form>
     <details class="card"><summary>자동 동기화 <span id="syncState" class="sub"></span></summary>
       <form id="login">
@@ -273,30 +273,96 @@ async function resolve(name) {
   throw new Error(list.length ? '아래 목록에서 종목을 골라 주세요.' : '종목을 찾지 못했습니다. 이름을 확인해 주세요.');
 }
 
-async function refreshPrices() {
-  const failed = [];
-  await Promise.all(holdings.filter(h => !h.manual).map(async h => {
+/* ---------- 시세: 네이버 증권 실시간, 안 되면 야후(지연) ---------- */
+
+const NAVER = 'https://polling.finance.naver.com/api/realtime/';
+let reuters = load('reuters', {}), pending = null, fxAt = 0;
+
+const num = v => Number(String(v ?? '').replace(/,/g, ''));
+
+// 미국 종목은 네이버 전용 코드(AAPL.O 등)가 필요하다. 한 번 찾아서 기억
+async function reutersCode(code) {
+  if (reuters[code]) return reuters[code];
+  const j = JSON.parse(await get('https://ac.stock.naver.com/ac?target=stock,etf&q=' + encodeURIComponent(code.replace(/-/g, '.'))));
+  const x = j.items.find(x => x.nationCode === 'USA' && x.code.replace(/[. ]/g, '-') === code);
+  if (!x) throw new Error('not found');
+  reuters[code] = x.reutersCode; save('reuters', reuters);
+  return x.reutersCode;
+}
+
+async function naver(path) {
+  return JSON.parse(await get(NAVER + path)).datas || [];
+}
+
+function setPrice(h, d, state) {
+  const p = num(d.closePriceRaw ?? d.closePrice), diff = num(d.compareToPreviousClosePriceRaw ?? d.compareToPreviousClosePrice);
+  if (!(p > 0)) return;
+  prices[symbol(h)] = p;
+  prev[symbol(h)] = Number.isFinite(diff) ? p - diff : 0;
+  state.done.add(symbol(h));
+  if (d.marketStatus === 'OPEN') state.open = true;
+}
+
+async function yahoo(h, state) {
+  const j = JSON.parse(await get('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(symbol(h))));
+  const meta = j.chart.result[0].meta, p = meta.regularMarketPrice;
+  if (!(p > 0)) throw new Error('no price');
+  prices[symbol(h)] = p;
+  prev[symbol(h)] = meta.chartPreviousClose || meta.previousClose || 0;
+  state.delayed = true;
+}
+
+async function fetchPrices(manualClick) {
+  const state = { done: new Set(), open: false, delayed: false }, failed = [];
+  const auto = holdings.filter(h => !h.manual);
+  // 국내는 한 번에, 미국은 종목별로
+  const domestic = auto.filter(h => h.market !== 'US');
+  if (domestic.length) {
     try {
-      const j = JSON.parse(await get('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(symbol(h))));
-      const meta = j.chart.result[0].meta, p = meta.regularMarketPrice;
-      if (!(p > 0)) throw new Error('no price');
-      prices[symbol(h)] = p;
-      prev[symbol(h)] = meta.chartPreviousClose || meta.previousClose || 0;
-    } catch (e) { failed.push(h.name); }
-  }));
-  if (holdings.some(h => h.market === 'US')) {
+      const datas = await naver('domestic/stock/' + [...new Set(domestic.map(h => h.code))].map(encodeURIComponent).join(','));
+      for (const h of domestic) { const d = datas.find(x => x.symbolCode === h.code); if (d) setPrice(h, d, state); }
+    } catch (e) { /* 아래에서 야후로 시도 */ }
+  }
+  for (const h of auto.filter(h => h.market === 'US')) {
+    try {
+      const [d] = await naver('worldstock/stock/' + encodeURIComponent(await reutersCode(h.code)));
+      if (d) setPrice(h, d, state);
+    } catch (e) { /* 아래에서 야후로 시도 */ }
+  }
+  for (const h of auto.filter(h => !state.done.has(symbol(h)))) {
+    try { await yahoo(h, state); } catch (e) { failed.push(h.name); }
+  }
+  if (holdings.some(h => h.market === 'US') && (manualClick || !fx || Date.now() - fxAt > 5 * 60000)) {
     try {
       const j = JSON.parse(await get('https://query1.finance.yahoo.com/v8/finance/chart/KRW=X'));
       const rate = j.chart.result[0].meta.regularMarketPrice;
       if (!(rate > 0)) throw new Error('no rate');
-      fx = rate; save('fx', fx);
-    } catch (e) { failed.push('환율'); }
+      fx = rate; fxAt = Date.now(); save('fx', fx);
+    } catch (e) { if (!fx) failed.push('환율'); }
   }
   save('prices', prices); save('prev', prev);
-  if (!failed.length) record();
+  if (!failed.length) record(manualClick !== false);
+  drawIfChanged();
+  const manual = holdings.filter(h => h.manual).map(h => h.name);
+  $('#priceAt').textContent = failed.length ? '시세를 못 가져온 종목: ' + failed.join(', ')
+    : '시세 확인: ' + new Date().toLocaleTimeString('ko-KR') + ' · '
+      + (state.delayed ? '일부 야후(지연) 시세' : '네이버' + (auto.length ? (state.open ? ' 장중' : ' 장 마감') : ''))
+      + (manual.length ? ' · 직접 입력가라 안 바뀜: ' + manual.join(', ') : '');
+}
+
+// 겹쳐서 요청하지 않는다
+function refreshPrices(manualClick) {
+  return pending || (pending = fetchPrices(manualClick).finally(() => { pending = null; }));
+}
+
+// 값이 바뀌었을 때만 다시 그린다 (그래프를 보는 중에 깜빡이지 않게)
+let drawn = '';
+function drawIfChanged() {
+  const now = JSON.stringify([holdings, prices, prev, fx]);
+  if (now === drawn) return;
+  drawn = now;
   drawHoldings();
   drawAsset();
-  $('#priceAt').textContent = failed.length ? '시세를 못 가져온 종목: ' + failed.join(', ') : '시세 갱신: ' + new Date().toLocaleString('ko-KR');
 }
 
 /* ---------- 내 자산 ---------- */
@@ -318,10 +384,15 @@ function totals() {
 const dayKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
 // 하루에 한 건, 그날의 마지막 값을 남긴다
-function record() {
+let recordedAt = 0;
+function record(now = true) {
+  if (!now && Date.now() - recordedAt < 5 * 60000 && history[dayKey(new Date())]) return;
   const t = totals();
   if (!holdings.length || !t.complete) return;
-  history[dayKey(new Date())] = { v: Math.round(t.value), c: Math.round(t.cost) };
+  const key = dayKey(new Date()), next = { v: Math.round(t.value), c: Math.round(t.cost) };
+  recordedAt = Date.now();
+  if (history[key]?.v === next.v && history[key]?.c === next.c) return;
+  history[key] = next;
   save('history', history);
 }
 
@@ -641,8 +712,8 @@ $('#form').onsubmit = e => {
   });
 };
 
-$('#prices').onclick = e => run(e.target, refreshPrices);
-$('#assetRefresh').onclick = e => run(e.target, refreshPrices);
+$('#prices').onclick = e => run(e.target, () => refreshPrices(true));
+$('#assetRefresh').onclick = e => run(e.target, () => refreshPrices(true));
 $('#range').onclick = e => { if (e.target.dataset.days !== undefined) { days = Number(e.target.dataset.days); drawHistory(); } };
 $('#refresh').onclick = e => run(e.target, collectNews);
 
@@ -835,8 +906,8 @@ drawAccount();
 drawHoldings();
 sync();
 if (holdings.length) run(null, refreshPrices);
-// 앱이 켜져 있는 동안 5분마다 시세 확인 (목표가·손절가 표시용)
-setInterval(() => { if (holdings.length && !document.hidden) refreshPrices().catch(() => {}); }, 5 * 60000);
+// 앱이 켜져 있는 동안 10초마다 시세 확인
+setInterval(() => { if (holdings.length && !document.hidden) refreshPrices(false).catch(() => {}); }, 10000);
 </script>
 </body>
 </html>

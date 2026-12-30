@@ -14,7 +14,7 @@ async function page() {
   } catch (e) { /* 인터넷이 없으면 저장된 화면 사용 */ }
   return fs.existsSync(saved) ? saved : path.join(__dirname, 'index.html');
 }
-const ALLOWED = ['query1.finance.yahoo.com', 'news.google.com', 'ac.stock.naver.com'];
+const ALLOWED = ['query1.finance.yahoo.com', 'news.google.com', 'ac.stock.naver.com', 'polling.finance.naver.com'];
 const open = url => { if (/^https:\/\//.test(url)) shell.openExternal(url); };
 
 ipcMain.on('get', async (event, id, address) => {
